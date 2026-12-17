@@ -1,7 +1,7 @@
-"""Monde simulé simple : le robot au centre, face à l'entrée (axe +x), et des visiteurs qui bougent.
+"""Monde simulé : le robot au centre, face à l'entrée (axe +x), des visiteurs qui bougent.
 
-Sert aux tests et à la simulation MuJoCo. Le pivot est idéal (la vitesse demandée est
-appliquée telle quelle) : on valide ici la décision, pas la marche.
+La rotation demandée est appliquée telle quelle, comme le ferait le contrôleur de marche
+Unitree en mode actif avec le stick de rotation de la télécommande.
 """
 import math
 from pivot import Pivot, Reglages, Visiteur
@@ -12,7 +12,6 @@ def ramener(a):
 
 
 def lisser(t, t0, t1):
-    """0 avant t0, 1 après t1, transition douce entre les deux."""
     if t <= t0: return 0.0
     if t >= t1: return 1.0
     u = (t - t0) / (t1 - t0)
@@ -20,7 +19,7 @@ def lisser(t, t0, t1):
 
 
 def trajet(points):
-    """points : [(t, x, y), ...] -> position interpolée, None hors de la scène (x=None)."""
+    """points : [(t, x, y), ...] ; x=None : hors de la scène."""
     def pos(t):
         if t < points[0][0] or t > points[-1][0]:
             return None
@@ -34,41 +33,30 @@ def trajet(points):
     return pos
 
 
-def polaire(dist, angle_deg):
+def _p(t, dist, angle_deg):
     a = math.radians(angle_deg)
-    return dist * math.cos(a), dist * math.sin(a)
-
-
-# Chaque scénario : (durée, [trajets des visiteurs], fonction bloque(t))
-def _p(t, d, a):
-    return (t, *polaire(d, a))
+    return t, dist * math.cos(a), dist * math.sin(a)
 
 
 SCENARIOS = {
-    'en_face': (12, [trajet([_p(0, 5, 0), _p(4, 1.5, 0), _p(12, 1.5, 0)])], None),
-    'sur_le_cote': (16, [trajet([_p(0, 5, 70), _p(4, 2, 38), _p(16, 2, 38)])], None),
-    'passe_vite': (8, [trajet([_p(0, 3, 60), _p(2.5, 3, -60), _p(3.5, 5, -70)])], None),
-    'trop_pres': (10, [trajet([_p(0, 3, 55), _p(3, 0.6, 55), _p(10, 0.6, 55)])], None),
-    'derriere': (8, [trajet([_p(0, 3, 130), _p(8, 2, 120)])], None),
-    'part_puis_retour': (45, [trajet([_p(0, 5, 60), _p(4, 2, 38), _p(12, 2, 38), _p(15, 6, 80), (15.01, None, None), (45, None, None)])], None),
-    'telecommande': (12, [trajet([_p(0, 5, 70), _p(4, 2, 38), _p(12, 2, 38)])], lambda t: t > 3),
-    'deux_visiteurs': (14, [trajet([_p(0, 5, -20), _p(4, 3, -20), _p(14, 3, -20)]),
-                            trajet([_p(0, 5, 15), _p(4, 1.6, 15), _p(14, 1.6, 15)])], None),
+    'en_face': (10, [trajet([_p(0, 5, 0), _p(4, 1.5, 0), _p(10, 1.5, 0)])]),
+    'sur_le_cote': (12, [trajet([_p(0, 5, 60), _p(4, 2, 35), _p(12, 2, 35)])]),
+    'tourne_autour': (20, [trajet([_p(0, 2, 30), _p(6, 2, 90), _p(12, 2, 150), _p(20, 2, 150)])]),
+    'derriere': (8, [trajet([_p(0, 3, 130), _p(8, 2, 120)])]),
+    'deux_visiteurs': (12, [trajet([_p(0, 5, -20), _p(4, 3, -20), _p(12, 3, -20)]),
+                            trajet([_p(0, 5, 15), _p(4, 1.6, 15), _p(12, 1.6, 15)])]),
 }
 
 
 def simuler(nom, reglages=None, dt=0.02):
-    """Joue un scénario ; rend la liste des états (t, lacet, taille, regard, vitesse, état, visiteurs)."""
-    duree, trajets, bloque = SCENARIOS[nom]
+    duree, trajets = SCENARIOS[nom]
     piv = Pivot(reglages or Reglages())
     lacet, t, journal = 0.0, 0.0, []
     while t <= duree:
         positions = [p for p in (f(t) for f in trajets) if p is not None]
-        tete = lacet + piv.taille
-        vus = [Visiteur(ramener(math.atan2(y, x) - tete), math.hypot(x, y)) for x, y in positions]
-        c = piv.pas(dt, vus, lacet, bloque(t) if bloque else False)
-        lacet += c.vitesse_pivot * dt
-        journal.append(dict(t=t, lacet=lacet, taille=c.taille, regard=c.regard, vitesse=c.vitesse_pivot,
-                            etat=c.etat, visiteurs=positions))
+        vus = [Visiteur(ramener(math.atan2(y, x) - lacet), math.hypot(x, y)) for x, y in positions]
+        vitesse, etat = piv.pas(vus)
+        lacet += vitesse * dt
+        journal.append(dict(t=t, lacet=lacet, taille=0.0, vitesse=vitesse, etat=etat, visiteurs=positions))
         t += dt
     return journal

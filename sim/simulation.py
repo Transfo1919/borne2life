@@ -3,8 +3,8 @@
 python sim/simulation.py sur_le_cote          -> sim/videos/sur_le_cote.mp4
 python sim/simulation.py tous                  -> toutes les vidéos
 
-Rendu cinématique : on impose l'orientation du bassin et l'angle de la taille, sans
-physique ni marche. On regarde ici le comportement, pas l'équilibre.
+Rendu cinématique : on impose l'orientation du robot. Sur le vrai G1, la rotation est faite
+par le contrôleur de marche Unitree (mode actif), comme avec le stick de la télécommande.
 Modèle : variable G1_MODELE, sinon le modèle 29 DDL du dépôt g1_controller_app voisin.
 """
 import math, os, sys
@@ -76,8 +76,8 @@ def carte(e, taille=300, echelle=48):
     d.line([(cx, cy), tc], fill=CYAN, width=3)
     d.ellipse([cx - 9, cy - 9, cx + 9, cy + 9], fill=(220, 225, 232))
     d.text((10, 8), 'vue de dessus', font=F_PETIT, fill=(150, 160, 175))
-    d.text((10, taille - 50), '— bassin', font=F_PETIT, fill=(220, 225, 232))
-    d.text((10, taille - 28), '— tête et champ caméra', font=F_PETIT, fill=CYAN)
+    d.text((10, taille - 50), '— orientation du robot', font=F_PETIT, fill=(220, 225, 232))
+    d.text((10, taille - 28), '— champ de la caméra', font=F_PETIT, fill=CYAN)
     return im
 
 
@@ -115,8 +115,8 @@ def video(nom):
             dr.rectangle([0, 0, 560, 150], fill=(10, 14, 22, 200))
             dr.text((20, 14), f'borne2life · {nom.replace("_", " ")}', font=F_TITRE, fill=(255, 255, 255))
             dr.text((20, 58), f't = {e["t"]:5.1f} s    état : {e["etat"]}', font=F_TEXTE, fill=CYAN)
-            dr.text((20, 90), f'bassin {math.degrees(e["lacet"]):+5.1f}°   taille {math.degrees(e["taille"]):+5.1f}°'
-                              f'   pivot {e["vitesse"]:+.2f} rad/s', font=F_TEXTE, fill=(220, 225, 232))
+            dr.text((20, 90), f'orientation {math.degrees(e["lacet"]):+6.1f}°   rotation {e["vitesse"]:+.2f} rad/s',
+                    font=F_TEXTE, fill=(220, 225, 232))
             w.append_data(np.asarray(im.convert('RGB')))
     r.close()
     print('ok', os.path.relpath(sortie, ICI))
