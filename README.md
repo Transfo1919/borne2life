@@ -1,5 +1,7 @@
 # borne2life
 
+![De la borne d'accueil au robot vivant](docs/borne2life.png)
+
 Feuille de route pour que le robot d'accueil Unitree G1 d'i-intérim ne fasse plus « borne d'accueil » :
 qu'il ait l'air vivant, se tourne vers les gens, bouge pendant qu'il parle, puis se déplace un peu, sans jamais mettre un visiteur en danger.
 
