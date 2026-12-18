@@ -97,3 +97,15 @@ Résultat : debout tout du long dans les 5 scénarios, dérive de 0 à 20 cm, ja
   physique libre.
 - Sur le robot, les pas sont ceux du contrôleur Unitree, pas de cette politique.
 - Les visages simulés sont parfaits (angle et distance exacts). Sur le robot, il y aura du bruit et des pertes de détection.
+
+## Jumeau numérique (jumeau.py)
+
+Un G1 MuJoCo 29 articulations qui parle DDS comme le vrai robot (publie `rt/lowstate`, écoute `rt/arm_sdk`),
+sur le domaine 1 et l'interface `lo` : il ne peut pas parler au robot. Sert à tester `robot/essai_taille.py`
+(index, sens, rampes, arrêts de sécurité, journal) avant le robot. Bassin tenu : l'équilibre n'est PAS simulé.
+
+```
+MUJOCO_GL=egl python jumeau.py            # flux en direct sur http://<pc>:8765/
+python ../robot/essai_taille.py --jumeau --angle 20 --vitesse 0.2
+```
+Options : `--penche 6 --a 20` (bassin incliné pour déclencher l'arrêt), `--coupure garde|relache`.

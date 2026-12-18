@@ -13,6 +13,7 @@ Principe, repris de robot/arm_sdk.py de l'agent (qui fonctionne sur ce robot) :
 
 Exemples :
   python3 essai_taille.py --plan --angle 20 --vitesse 0.2          # affiche le plan, ne bouge rien
+  python  essai_taille.py --jumeau --angle 20 --vitesse 0.2        # sur le jumeau numérique (PC de calcul)
   python3 essai_taille.py --sans-mouvement --confirme-suspendu      # étape 0 : rampe du poids à 0°
   python3 essai_taille.py --angle 10 --vitesse 0.2 --confirme-suspendu
   python3 essai_taille.py --angle 45 --vitesse 0.5 --allers-retours 10 --confirme-suspendu
@@ -84,7 +85,7 @@ def verifier_reglages(angle, vitesse):
 
 # --- robot ------------------------------------------------------------------------
 class Taille:
-    def __init__(self):
+    def __init__(self, domaine=0, interface='eth0'):
         sys.path.insert(0, '/home/unitree/unitree_sdk2_python')
         from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
         from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
@@ -93,7 +94,11 @@ class Taille:
         self._nouveau = unitree_hg_msg_dds__LowCmd_
         self._crc = CRC()
         self.etat = None
-        ChannelFactoryInitialize(0, 'eth0')
+        if domaine == 1:   # jumeau : journal DDS à part (/tmp/cdds.LOG peut appartenir à un autre utilisateur)
+            import unitree_sdk2py.core.channel as canal
+            canal.ChannelConfigHasInterface = canal.ChannelConfigHasInterface.replace(
+                '/tmp/cdds.LOG', os.path.abspath('cdds_essai.log'))
+        ChannelFactoryInitialize(domaine, interface)
         # Personne d'autre ne doit écrire dans rt/arm_sdk : deux consignes contradictoires
         # sur le haut du corps = saccades. On écoute 2 s AVANT d'ouvrir notre propre canal.
         autres = []
@@ -149,6 +154,8 @@ def main():
     p.add_argument('--sans-mouvement', action='store_true', help='étape 0 : rampe du poids seule, taille immobile')
     p.add_argument('--plan', action='store_true', help='affiche le plan et sort, sans rien envoyer')
     p.add_argument('--confirme-suspendu', action='store_true', help='robot debout ET suspendu, télécommande en main')
+    p.add_argument('--jumeau', action='store_true',
+                   help='parle au jumeau numérique (sim/jumeau.py : domaine DDS 1, interface lo), jamais au robot')
     a = p.parse_args()
     verifier_reglages(a.angle, a.vitesse)
 
@@ -159,12 +166,15 @@ def main():
         print(f'  {nom:12s} {len(c) * DT:5.1f} s')
     if a.plan:
         return
-    if not a.confirme_suspendu:
-        raise SystemExit('refusé : ajouter --confirme-suspendu (robot debout et suspendu, télécommande en main)')
-    if agent_lance():
-        raise SystemExit('refusé : main.py tourne. Deux programmes sur rt/arm_sdk se disputeraient le haut du corps.')
-
-    robot = Taille()
+    if a.jumeau:
+        print('JUMEAU : domaine DDS 1, interface lo. Le vrai robot (domaine 0) ne peut pas recevoir ces commandes.')
+        robot = Taille(domaine=1, interface='lo')
+    else:
+        if not a.confirme_suspendu:
+            raise SystemExit('refusé : ajouter --confirme-suspendu (robot debout et suspendu, télécommande en main)')
+        if agent_lance():
+            raise SystemExit('refusé : main.py tourne. Deux programmes sur rt/arm_sdk se disputeraient le haut du corps.')
+        robot = Taille()
     base_q = robot.positions()
     base = base_q[I_LACET]
     etapes = [] if a.sans_mouvement else plan(base, a.angle, a.vitesse, a.cote, a.tenir, a.allers_retours)
