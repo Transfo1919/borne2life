@@ -42,6 +42,10 @@ import cv2
 import mujoco
 import numpy as np
 import torch
+
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from monde import SCENARIOS          # trajets de visiteurs (même fichier que les vidéos de simulation)
 import unitree_sdk2py.core.channel as canal
 from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
 from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowState_
@@ -71,6 +75,8 @@ PERIODE = 0.8              # cycle de pas de la politique (s)
 FIN_DE_PAS = 0.4           # s de consigne nulle avant de se figer, au prochain double appui
 RAMPE_MARCHE = 1.0         # rad/s² et m/s² : la consigne monte et descend progressivement
 VITESSE_MAX = (0.6, 0.3, 1.0)   # bornes vx, vy, vyaw appliquées par le jumeau (hypothèse)
+CHAMP_CAMERA = math.radians(80)   # caméra du nez, tourne avec le torse
+N_VISITEURS = 2
 
 NOMS = ['left_hip_pitch', 'left_hip_roll', 'left_hip_yaw', 'left_knee', 'left_ankle_pitch', 'left_ankle_roll',
         'right_hip_pitch', 'right_hip_roll', 'right_hip_yaw', 'right_knee', 'right_ankle_pitch', 'right_ankle_roll',
@@ -112,6 +118,13 @@ def construire():
     corde = spec.add_tendon(name='corde', limited=mujoco.mjtLimited.mjLIMITED_TRUE,
                             range=[0, 0.6 + MOU], width=0.006, rgba=[0.95, 0.6, 0.1, 1])
     corde.wrap_site('harnais_haut'); corde.wrap_site('harnais_bas')
+    for i in range(N_VISITEURS):      # visiteurs : silhouettes sans contact, déplacées par scénario
+        b = spec.worldbody.add_body(name=f'visiteur{i}', mocap=True, pos=[0, 0, -10])
+        coul = [0.95, 0.55, 0.15, 1] if i == 0 else [0.55, 0.35, 0.9, 1]
+        b.add_geom(type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.17, 0.55, 0], pos=[0, 0, 0.75], rgba=coul,
+                   contype=0, conaffinity=0)
+        b.add_geom(type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.12, 0, 0], pos=[0, 0, 1.55],
+                   rgba=[0.96, 0.8, 0.68, 1], contype=0, conaffinity=0)
     spec.visual.global_.offwidth, spec.visual.global_.offheight = L, H
     m = spec.compile()
     m.opt.timestep = DT
@@ -161,6 +174,8 @@ class Jumeau:
         self.politique = None
         self.pose_fin = POSE.copy()
         self.releve_duree = RELEVE
+        self.scenario = None                  # (nom, t de départ)
+        self.id_visiteurs = [self.m.body(f'visiteur{i}').mocapid[0] for i in range(N_VISITEURS)]
         self.passer_en(1, 'démarrage')        # comme le robot à l'allumage
 
     # --- harnais --------------------------------------------------------------------
@@ -264,6 +279,44 @@ class Jumeau:
                                   [math.sin(2 * math.pi * ph), math.cos(2 * math.pi * ph)]]).astype(np.float32)
             self.action = self.politique(torch.from_numpy(obs).unsqueeze(0)).detach().numpy().squeeze()
             self.cible_jambes = self.action * 0.25 + JAMBES
+
+    # --- visiteurs et caméra simulée ---------------------------------------------------
+    def lancer_scenario(self, nom):
+        if nom not in SCENARIOS:
+            return 1, f'scénario inconnu ({", ".join(SCENARIOS)})'
+        with self.verrou:
+            self.scenario = (nom, self.t)
+            self.journal = (self.journal + [f't={self.t:5.1f} s  scénario {nom}'])[-3:]
+        return 0, f'scénario {nom} lancé'
+
+    def placer_visiteurs(self):
+        pos = []
+        if self.scenario:
+            nom, t0 = self.scenario
+            duree, trajets = SCENARIOS[nom]
+            if self.t - t0 > duree:
+                self.scenario = None
+            else:
+                pos = [f(self.t - t0) for f in trajets]
+        for i, mid in enumerate(self.id_visiteurs):
+            p = pos[i] if i < len(pos) else None
+            self.d.mocap_pos[mid] = [p[0], p[1], 0] if p else [0, 0, -10]
+
+    def camera(self):
+        """Ce que verrait la caméra du nez : angle (rad, + à gauche) et distance de chaque visage,
+        relatifs au torse, dans le champ de 80°. Remplace la détection de visages du vrai robot."""
+        with self.verrou:
+            torse = self.d.body('torso_link')
+            o, cap = torse.xpos[:2].copy(), quat_lacet(torse.xquat)
+            vus = []
+            for mid in self.id_visiteurs:
+                x, y, z = self.d.mocap_pos[mid]
+                if z < -1:
+                    continue
+                a = (math.atan2(y - o[1], x - o[0]) - cap + math.pi) % (2 * math.pi) - math.pi
+                if abs(a) <= CHAMP_CAMERA / 2:
+                    vus.append({'angle': a, 'distance': math.hypot(x - o[0], y - o[1])})
+            return vus
 
     # --- réseau -------------------------------------------------------------------
     def sur_arm_sdk(self, msg):
@@ -379,12 +432,15 @@ class Jumeau:
         opt = mujoco.MjvOption()
         cam = mujoco.MjvCamera()
         cam.lookat[:] = [0, 0, 0.85]; cam.distance = 3.0; cam.azimuth = 150; cam.elevation = -12
+        self.cam = cam
         t0, k = time.time(), 0
         while True:
             self.t = k * DT
             with self.verrou:
                 if k % DECIMATION == 0 and self.fsm in ARM_SDK_ACCEPTE and self.politique is not None:
                     self.marcher()
+                if k % DECIMATION == 0:
+                    self.placer_visiteurs()
                 poids, age, lacet_cons = self.couples()
                 mujoco.mj_step(self.m, self.d)
             if k % ETAT_TOUTES == 0:
@@ -397,7 +453,9 @@ class Jumeau:
                 time.sleep(retard)
 
     def dessiner(self, rend, cam, opt, poids, age, lacet_cons):
-        cam.lookat[:2] = self.d.body('pelvis').xpos[:2]
+        # avec des visiteurs : vue de derrière et au-dessus du robot, vers l'entrée (+x)
+        cam.lookat[:2] = self.d.body('pelvis').xpos[:2] + ([1.3, 0] if self.scenario else [0, 0])
+        cam.distance, cam.azimuth, cam.elevation = (6.0, -25, -35) if self.scenario else (3.0, 150, -12)
         rend.update_scene(self.d, cam, opt)
         im = cv2.cvtColor(rend.render(), cv2.COLOR_RGB2BGR)
         lacet = math.degrees(self.d.qpos[self.qadr[12]])
@@ -414,10 +472,11 @@ class Jumeau:
             (f'rt/arm_sdk : {etat}   poids {poids:.2f}', None),
             (f'marche : {"FAIT DES PAS" if self.pas else "pieds immobiles"}   consigne rotation {self.v[2]:+.2f} rad/s'
              f'   orientation {math.degrees(quat_lacet(self.d.qpos[3:7])):+6.1f} deg', (90, 190, 255) if self.pas else None),
+            (f'caméra : ' + (', '.join(f'visage à {math.degrees(v["angle"]):+.0f} deg, {v["distance"]:.1f} m' for v in self.camera()) or 'personne'), None),
             (f'taille (lacet) : mesure {lacet:+6.1f} deg' + (f'   consigne {math.degrees(lacet_cons):+6.1f} deg' if lacet_cons is not None else '')
              + f'   bassin roulis {roulis:+5.1f} deg', None),
         ]
-        cv2.rectangle(im, (0, 0), (L, 138), (22, 14, 10), -1)
+        cv2.rectangle(im, (0, 0), (L, 164), (22, 14, 10), -1)
         for i, (ligne, coul) in enumerate(lignes):
             if i == 0 and (self.fsm in (0, 1) or sol):
                 coul = (60, 90, 240)
@@ -452,9 +511,13 @@ button:hover{background:#25384a}#rep{min-height:20px;color:#fc6}</style></head>
 </div><div>Harnais :
 <button onclick="h('enlever')">Enlever le harnais</button>
 <button onclick="fetch('/remettre',{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)">Raccrocher au harnais (remise à zéro, Damp)</button></div>
+<div>Visiteurs :
+<button onclick="v('passe_devant')">Un homme passe devant</button><button onclick="v('sur_le_cote')">Arrive sur le côté</button>
+<button onclick="v('passe_et_part')">Passe et part</button><button onclick="v('deux_visiteurs')">Deux visiteurs</button></div>
 <div id="rep"></div>
 <p>Jumeau numérique du G1 : simulation MuJoCo, mêmes modes que le robot. En mode debout le bassin est tenu : l'équilibre n'est pas simulé.</p>
 <script>function h(e){fetch('/harnais?etat='+e,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
+function v(s){fetch('/visiteur?scenario='+s,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
 function m(i){fetch('/mode?id='+i,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}</script>
 </body></html>""".encode('utf-8')
 
@@ -475,6 +538,9 @@ def serveur(j, port):
                 self.texte(200, msg if code == 0 else 'refusé : ' + msg)
             elif u.path == '/harnais' and parse_qs(u.query).get('etat') == ['enlever']:
                 j.mettre_harnais(False); self.texte(200, 'harnais enlevé : en Damp ou couple nul, le robot tombe')
+            elif u.path == '/visiteur':
+                code, msg = j.lancer_scenario(parse_qs(u.query).get('scenario', ['passe_devant'])[0])
+                self.texte(200, msg if code == 0 else 'refusé : ' + msg)
             elif u.path == '/remettre':
                 j.remettre(); self.texte(200, 'raccroché au harnais, mode Damp')
             else:
@@ -484,6 +550,9 @@ def serveur(j, port):
             if self.path == '/':
                 self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.end_headers()
                 self.wfile.write(PAGE); return
+            if self.path == '/camera':
+                self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
+                self.wfile.write(json.dumps(j.camera()).encode()); return
             if self.path != '/flux':
                 self.send_error(404); return
             self.send_response(200)
