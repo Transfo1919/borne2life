@@ -33,6 +33,7 @@ DT = 0.05
 RAMPE = 1.0
 DUREE_CONSIGNE = 0.5
 SILENCE = 0.5
+MEMOIRE = 1.0              # s : un visage qui disparaît un instant est gardé (la détection clignote)
 INCLINAISON_MAX = 10.0
 LARGEUR_VISAGE = 0.16      # m, pour estimer la distance d'après la largeur du visage dans l'image
 
@@ -116,11 +117,16 @@ def main():
     champ = math.radians(a.champ)
     piv = Pivot(Reglages(champ_camera=champ, vitesse=a.vitesse))
     v, dernier, t_aff = 0.0, None, 0.0
+    memoire, t_memoire = [], 0.0
     print(('À BLANC : aucune consigne envoyée. ' if a.a_blanc else 'EN DIRECT : le robot va se tourner. ')
           + 'Ctrl+C pour arrêter.', flush=True)
     while stop['raison'] is None:
         frais = time.time() - recu['t'] < SILENCE
         vus = [Visiteur(*angle_et_distance(f['cx'], f['l'], champ)) for f in recu['visages']] if frais else []
+        if vus:
+            memoire, t_memoire = vus, time.time()
+        elif frais and time.time() - t_memoire < MEMOIRE:
+            vus = memoire                      # trou de détection : on garde le dernier visage vu
         voulue, etat_piv = piv.pas(vus)
         proche = min(vus, key=lambda x: x.distance) if vus else None
         if proche and proche.distance < a.distance_min:
