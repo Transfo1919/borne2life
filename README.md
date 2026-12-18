@@ -6,7 +6,22 @@ Feuille de route pour que le robot d'accueil Unitree G1 d'i-intérim ne fasse pl
 qu'il ait l'air vivant, se tourne vers les gens, bouge pendant qu'il parle, puis se déplace un peu, sans jamais mettre un visiteur en danger.
 
 Agent concerné : l'agent vocal du G1 (dépôt du robot : `g1_agent_interim`).
-borne2life reste **à part de l'agent** : rien n'est ajouté à son `main.py`.
+> **Projet en cours, pas terminé.** Le robot se tourne déjà vers les gens sur le vrai G1, mais seulement en essai,
+> suspendu au harnais et lancé à la main, à part de l'agent.
+>
+> **Prochaine étape : l'intégrer à l'agent i-intérim**, pour que le robot se tourne vers les visiteurs pendant
+> l'accueil normal, sans lancer de programme à côté.
+
+## Prochaine étape : l'intégration à l'agent i-intérim
+
+Aujourd'hui, le suivi tourne à côté de l'agent (`suiveur_robot.py`, lancé à la main, agent arrêté). Pour l'accueil
+au quotidien, il doit devenir une partie de l'agent :
+
+- [ ] Un module de l'agent qui tourne en tâche de fond (pas un outil appelé par l'assistant vocal), avec un réglage pour le couper.
+- [ ] Un seul programme qui envoie les consignes de marche : l'agent, et plus aucun script à côté.
+- [ ] Ne pas tourner pendant un geste, un appel d'assistance ou le jeu.
+- [ ] Les visages lus directement par l'agent (plus besoin du relais lancé à la main).
+- [ ] Rejouer l'agent complet sur le jumeau numérique, puis sur le robot suspendu, avant l'accueil réel.
 
 ## Le robot réel en vidéo
 
@@ -132,7 +147,8 @@ Seulement pour des démonstrations, jamais en libre service.
 
 ## Règles qui ne changent pas
 
-- `main.py` est toujours lancé à la main ; pas de démarrage automatique ; borne2life n'y est pas intégré.
+- `main.py` est toujours lancé à la main ; pas de démarrage automatique.
+- Tant que l'intégration n'est pas validée, le suivi ne tourne jamais en même temps que l'agent.
 - Pas d'appel aux services Unitree non documentés.
 - Aucun essai sur le robot sans harnais tant que P2-1 n'est pas validé.
 - Toute nouvelle fonction de mouvement a un réglage pour la couper.
