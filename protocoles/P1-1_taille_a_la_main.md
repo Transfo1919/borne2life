@@ -1,6 +1,7 @@
 # P1-1 : la taille commandée à la main
 
-**Configuration :** debout et suspendu. **Durée :** environ 1 h. **Prérequis :** aucun.
+**Configuration :** debout et suspendu, **mode actif (FSM 500)**. **Durée :** environ 1 h.
+**Prérequis :** répétition complète sur le jumeau numérique sans anomalie (voir plus bas).
 
 ## Objectif
 
@@ -11,7 +12,8 @@ parce qu'une taille relâchée a déjà fait perdre l'équilibre au robot (voir 
 ## Outil
 
 [`robot/essai_taille.py`](../robot/essai_taille.py) (pas l'agent, `main.py` reste arrêté ; le script refuse de
-bouger s'il tourne, et sans `--confirme-suspendu`). Correspondance avec les étapes ci-dessous :
+bouger s'il tourne, sans `--confirme-suspendu`, ou si le robot n'est pas en mode actif ; il s'arrête si le
+robot sort du mode actif pendant l'essai). Correspondance avec les étapes ci-dessous :
 
 | Étape | Commande |
 |---|---|
@@ -35,6 +37,22 @@ Ce que fait le script :
 
 Le script est relu par une deuxième personne avant le premier essai.
 
+## Répétition sur le jumeau (avant le robot)
+
+Toutes les étapes ci-dessous sont d'abord jouées sur le jumeau numérique ([sim/jumeau.py](../sim/jumeau.py),
+PC de calcul, flux vidéo en direct), avec `--jumeau` au lieu de `--confirme-suspendu`. Le jumeau suit les mêmes
+modes que le robot (Damp, Locked Standing, Start) mais **ne simule pas l'équilibre** : il valide le programme
+(articulation, sens, rampes, arrêts, journal, coupure), pas la tenue du robot.
+
+## Mise en mode actif
+
+Robot suspendu, télécommande en main : Damp → Locked Standing (FSM 4) → Start (FSM 500).
+Le script vérifie lui-même le mode avant de partir.
+
+**À savoir :** si quelqu'un repasse en Damp pendant un essai, le robot s'affaisse dans le harnais et la taille
+**reste là où elle était** (le retour à 0° du script ne peut rien faire en Damp). Remettre la taille à la main
+ou repasser en mode actif avant de relancer. Vu sur le jumeau : taille restée à 31°.
+
 ## Étapes
 
 Pour chaque palier : aller, tenir 5 s, revenir à 0°, attendre 5 s. Gauche puis droite.
@@ -42,7 +60,7 @@ Ne passer au palier suivant que si le précédent est OK des deux côtés.
 
 | N° | Étape | Attendu |
 |---|---|---|
-| 0 | Robot debout, suspendu, `main.py` arrêté. Lancer le script sans mouvement (rampe `weight` 0 → 1 → 0 à 0°). | aucun mouvement visible, aucun bruit |
+| 0 | Robot debout, suspendu, en mode actif (FSM 500), `main.py` arrêté. Lancer le script sans mouvement (rampe `weight` 0 → 1 → 0 à 0°). | aucun mouvement visible, aucun bruit |
 | 1 | 5° à 0,2 rad/s | pieds immobiles, harnais détendu |
 | 2 | 10° à 0,2 rad/s | idem |
 | 3 | 20° à 0,2 rad/s | idem |

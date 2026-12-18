@@ -24,7 +24,8 @@ Flux en direct : http://<pc>:8765/
 
 Lancement (PC de calcul) :
   MUJOCO_GL=egl ~/miniconda3/envs/jumeau/bin/python jumeau.py
-Options : --sans-harnais        le robot n'est pas suspendu
+Options : --sans-harnais        démarre sans harnais (bouton « Enlever le harnais » sur la page en cours de route,
+                                POST /harnais?etat=enlever ; « Raccrocher » = remise à zéro avec harnais, en Damp)
           --penche 6 --a 20     bassin incliné de 6° à t = 20 s (pour déclencher les sécurités)
           --coupure garde|relache  ce que fait le contrôleur si rt/arm_sdk se tait
 """
@@ -78,7 +79,7 @@ KD = np.array([4] * 12 + [5] * 3 + [1.5] * 14, dtype=float)
 KD_DAMP = np.array([3] * 12 + [3] * 3 + [1] * 14, dtype=float)
 
 
-def construire(harnais):
+def construire():
     spec = mujoco.MjSpec.from_file(MODELE)
     pos_bassin = list(spec.body('pelvis').pos)
     # tenue du bassin (remplace l'équilibre en mode debout) ; quaternion relatif nul = MuJoCo garde
@@ -86,18 +87,16 @@ def construire(harnais):
     spec.worldbody.add_body(name='tenue', mocap=True, pos=pos_bassin)
     spec.add_equality(type=mujoco.mjtEq.mjEQ_WELD, objtype=mujoco.mjtObj.mjOBJ_BODY,
                       name1='pelvis', name2='tenue', data=[0] * 10 + [1, 0])
-    if harnais:
-        # longueur de corde mesurée sur le robot debout, plus un peu de mou
-        m = spec.compile(); d = mujoco.MjData(m)
-        mujoco.mj_forward(m, d)
-        torse = d.body('torso_link').xpos.copy()
-        bas = torse + [0, 0, 0.35]
-        haut = bas + [0, 0, 0.6]
-        spec.body('torso_link').add_site(name='harnais_bas', pos=[0, 0, 0.35])
-        spec.worldbody.add_site(name='harnais_haut', pos=list(haut))
-        corde = spec.add_tendon(name='corde', limited=mujoco.mjtLimited.mjLIMITED_TRUE,
-                                range=[0, 0.6 + MOU], width=0.006, rgba=[0.95, 0.6, 0.1, 1])
-        corde.wrap_site('harnais_haut'); corde.wrap_site('harnais_bas')
+    # harnais : corde attachée au haut du torse ; longueur mesurée robot debout, plus un peu de mou.
+    # Toujours présente dans le modèle, activée ou non (on peut l'enlever en cours de route).
+    m = spec.compile(); d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    haut = d.body('torso_link').xpos + [0, 0, 0.35 + 0.6]
+    spec.body('torso_link').add_site(name='harnais_bas', pos=[0, 0, 0.35])
+    spec.worldbody.add_site(name='harnais_haut', pos=list(haut))
+    corde = spec.add_tendon(name='corde', limited=mujoco.mjtLimited.mjLIMITED_TRUE,
+                            range=[0, 0.6 + MOU], width=0.006, rgba=[0.95, 0.6, 0.1, 1])
+    corde.wrap_site('harnais_haut'); corde.wrap_site('harnais_bas')
     spec.visual.global_.offwidth, spec.visual.global_.offheight = L, H
     m = spec.compile()
     m.opt.timestep = DT
@@ -112,7 +111,10 @@ def quat_lacet(q):
 class Jumeau:
     def __init__(self, a):
         self.a = a
-        self.m = construire(not a.sans_harnais)
+        self.m = construire()
+        self.id_corde = self.m.tendon('corde').id
+        self.harnais = True
+        self.mettre_harnais(not a.sans_harnais)
         self.d = mujoco.MjData(self.m)
         # correspondance index DDS -> articulation / actionneur du modèle (vérifiée par nom)
         self.qadr, self.vadr, self.act = [], [], []
@@ -133,6 +135,16 @@ class Jumeau:
         self.t = 0.0
         self.journal = []                     # derniers changements de mode, affichés
         self.passer_en(1, 'démarrage')        # comme le robot à l'allumage
+
+    # --- harnais --------------------------------------------------------------------
+    def mettre_harnais(self, oui):
+        with getattr(self, 'verrou', threading.RLock()):
+            self.harnais = oui
+            self.m.tendon_limited[self.id_corde] = 1 if oui else 0
+            self.m.tendon_rgba[self.id_corde, 3] = 1.0 if oui else 0.0
+            if hasattr(self, 'journal'):
+                self.journal = (self.journal + [f't={self.t:5.1f} s  harnais {"remis" if oui else "enlevé"}'])[-3:]
+                print(self.journal[-1], flush=True)
 
     # --- modes (mêmes règles que la télécommande) -----------------------------------
     def hauteur(self):
@@ -252,7 +264,8 @@ class Jumeau:
             cible[sl] = (1 - poids) * POSE[sl] + poids * c[2]
             kp[sl] = (1 - poids) * KP[sl] + poids * c[3]
             kd[sl] = (1 - poids) * KD[sl] + poids * c[4]
-            lacet_cons = c[2][0]
+            if poids > 0:   # consigne affichée seulement si elle agit encore
+                lacet_cons = c[2][0]
         self.d.ctrl[self.act] = kp * (cible - q) - kd * dq
         return poids, age, lacet_cons
 
@@ -298,7 +311,7 @@ class Jumeau:
         sol = '   AU SOL' if self.hauteur() < AU_SOL else ''
         lignes = [
             (f'JUMEAU G1   mode : {MODES[self.fsm]} ({self.fsm}){sol}', (238, 211, 34)),
-            (f't = {self.t:6.1f} s   harnais : {"non" if self.a.sans_harnais else "oui"}   bassin a {self.hauteur():.2f} m', None),
+            (f't = {self.t:6.1f} s   harnais : {"oui" if self.harnais else "NON"}   bassin a {self.hauteur():.2f} m', None),
             (f'rt/arm_sdk : {etat}   poids {poids:.2f}', None),
             (f'taille (lacet) : mesure {lacet:+6.1f} deg' + (f'   consigne {math.degrees(lacet_cons):+6.1f} deg' if lacet_cons is not None else '')
              + f'   bassin roulis {roulis:+5.1f} deg', None),
@@ -322,6 +335,7 @@ class Jumeau:
             self.d.qpos[self.qadr] = POSE
             mujoco.mj_forward(self.m, self.d)
             self.cmd = None
+            self.mettre_harnais(True)
             self.passer_en(1, 'remise à zéro')
 
 
@@ -334,10 +348,13 @@ button:hover{background:#25384a}#rep{min-height:20px;color:#fc6}</style></head>
 <div>Télécommande :
 <button onclick="m(1)">Damp (1)</button><button onclick="m(4)">Locked Standing (4)</button>
 <button onclick="m(500)">Start (500)</button><button onclick="m(0)">Couple nul (0)</button>
-<button onclick="fetch('/remettre',{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)">Raccrocher au harnais</button></div>
+</div><div>Harnais :
+<button onclick="h('enlever')">Enlever le harnais</button>
+<button onclick="fetch('/remettre',{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)">Raccrocher au harnais (remise à zéro, Damp)</button></div>
 <div id="rep"></div>
 <p>Jumeau numérique du G1 : simulation MuJoCo, mêmes modes que le robot. En mode debout le bassin est tenu : l'équilibre n'est pas simulé.</p>
-<script>function m(i){fetch('/mode?id='+i,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}</script>
+<script>function h(e){fetch('/harnais?etat='+e,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
+function m(i){fetch('/mode?id='+i,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}</script>
 </body></html>""".encode('utf-8')
 
 
@@ -355,6 +372,8 @@ def serveur(j, port):
             if u.path == '/mode':
                 code, msg = j.demander(int(parse_qs(u.query)['id'][0]), 'télécommande (page web)')
                 self.texte(200, msg if code == 0 else 'refusé : ' + msg)
+            elif u.path == '/harnais' and parse_qs(u.query).get('etat') == ['enlever']:
+                j.mettre_harnais(False); self.texte(200, 'harnais enlevé : en Damp ou couple nul, le robot tombe')
             elif u.path == '/remettre':
                 j.remettre(); self.texte(200, 'raccroché au harnais, mode Damp')
             else:
