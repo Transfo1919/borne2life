@@ -7,6 +7,13 @@ qu'il ait l'air vivant, se tourne vers les gens, bouge pendant qu'il parle, puis
 
 Agent concerné : l'agent vocal du G1 (dépôt du robot : `g1_agent_interim`).
 
+| Document | Contenu |
+|---|---|
+| [docs/phase1_torse.md](docs/phase1_torse.md) | phase 1 : le torse se tourne, chemin de commande, ce que l'historique du robot nous apprend |
+| [docs/phase2_pivot.md](docs/phase2_pivot.md) | phase 2 : il tourne en marchant |
+| [protocoles/](protocoles/README.md) | protocoles d'essais P1-1 à P2-4, règles de sécurité, fiche d'essai |
+| [sim/](sim/README.md) | simulations MuJoCo et tests |
+
 ## Le principe
 
 1. **Vivant avant mobile.** L'effet « borne » vient d'un robot figé, pas d'un robot qui ne marche pas.
@@ -43,7 +50,7 @@ Le robot reste à sa place, les pieds ne bougent pas.
 
 - [ ] **Tourner le torse vers le visiteur** : le visage repéré par la caméra sort du centre de l'image (plus de 8°), le torse tourne vers lui jusqu'à l'avoir en face (moins de 3°). Butée à 45° de chaque côté, 0,5 rad/s au plus. Personne pendant 3 s : retour face à l'entrée. **Simulé** (`sim/`, vidéos `buste_*.mp4`, 7 tests).
 - [ ] Valider sur le robot la commande de la taille (articulation `waist_yaw`) sans perturber l'équilibre.
-  Essais **debout et suspendu** (pieds au sol, harnais avec un peu de mou), télécommande en main :
+  Protocoles [P1-1 à P1-4](protocoles/README.md). Essais **debout et suspendu** (pieds au sol, harnais avec un peu de mou), télécommande en main :
   1. taille seule, commandée à la main ;
   2. branchée sur la détection de visage ;
   3. avec les gestes des bras.

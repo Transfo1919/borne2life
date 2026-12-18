@@ -1,0 +1,66 @@
+# P1-1 : la taille commandée à la main
+
+**Configuration :** debout et suspendu. **Durée :** environ 1 h. **Prérequis :** aucun.
+
+## Objectif
+
+Savoir si on peut tourner la taille du robot debout sans déséquilibrer le robot, et jusqu'où.
+C'est l'essai le plus important de la phase 1 : l'agent s'interdit aujourd'hui de toucher à la taille,
+parce qu'une taille relâchée a déjà fait perdre l'équilibre au robot (voir [phase1_torse.md](../docs/phase1_torse.md)).
+
+## Outil
+
+Un script d'essai, à écrire avant l'essai (pas l'agent, `main.py` reste arrêté) qui :
+
+- commande **seulement** l'articulation 12 (`WaistYaw`) par `rt/arm_sdk`, toutes les autres articulations
+  tenues à leur position mesurée au départ, `kp` plein ;
+- monte le poids `weight` de 0 à 1 en 1 s au début, le redescend de 1 à 0 en 1 s à la fin, **toujours à 0°** ;
+- va à un angle donné à une vitesse donnée, tient, revient ;
+- enregistre à 50 Hz dans un CSV : angle de taille demandé et mesuré, roulis / tangage / lacet de la centrale
+  inertielle, température du moteur de taille ;
+- s'arrête proprement sur Ctrl+C (retour à 0° puis rampe de `weight`).
+
+Le script est relu par une deuxième personne avant le premier essai.
+
+## Étapes
+
+Pour chaque palier : aller, tenir 5 s, revenir à 0°, attendre 5 s. Gauche puis droite.
+Ne passer au palier suivant que si le précédent est OK des deux côtés.
+
+| N° | Étape | Attendu |
+|---|---|---|
+| 0 | Robot debout, suspendu, `main.py` arrêté. Lancer le script sans mouvement (rampe `weight` 0 → 1 → 0 à 0°). | aucun mouvement visible, aucun bruit |
+| 1 | 5° à 0,2 rad/s | pieds immobiles, harnais détendu |
+| 2 | 10° à 0,2 rad/s | idem |
+| 3 | 20° à 0,2 rad/s | idem |
+| 4 | 30° à 0,2 rad/s | idem |
+| 5 | 45° à 0,2 rad/s | idem (butée prévue de la phase 1) |
+| 6 | 20° à 0,5 rad/s | idem |
+| 7 | 45° à 0,5 rad/s | idem (vitesse prévue de la phase 1) |
+| 8 | 10 allers-retours -45° / +45° à 0,5 rad/s | pas de dérive, température stable |
+| 9 | **Coupure** : à 10°, tuer le script (pas Ctrl+C, arrêt brutal du processus) | noter ce que fait la taille : reste, revient doucement, claque ? |
+| 10 | Si l'étape 9 est douce : refaire à 30° | idem |
+
+Ne pas faire l'étape 10 si l'étape 9 a produit un à-coup.
+
+## Mesures à relever
+
+- Angle maximal où les pieds restent immobiles et le harnais détendu.
+- Inclinaison maximale du bassin (roulis, tangage) à chaque palier.
+- Écart entre l'angle demandé et l'angle mesuré.
+- Température du moteur de taille avant / après l'étape 8.
+- Comportement à la coupure (étape 9).
+
+## Critères de réussite
+
+- Paliers 1 à 7 OK, pieds immobiles, harnais jamais tendu.
+- Inclinaison du bassin sous 3° à 45° / 0,5 rad/s (seuil à confirmer après les premières mesures).
+- Aucune alerte température.
+- Coupure (étape 9) sans à-coup dangereux ; sinon, le module de l'agent devra prévoir une sécurité
+  (par exemple un processus de surveillance qui ramène la taille à 0°).
+
+## Si ça ne passe pas
+
+- Ça décroche à un palier : la butée de la phase 1 devient le palier précédent, refaire les paliers en dessous.
+- Ça décroche dès 5° : la taille n'est pas utilisable dans ce mode. Refaire P1-1 dans un autre mode
+  (Regular, FSM 501, taille 3 axes), seulement après accord de l'équipe.
