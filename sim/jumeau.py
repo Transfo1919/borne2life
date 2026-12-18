@@ -41,6 +41,7 @@ from urllib.parse import parse_qs, urlparse
 import cv2
 import mujoco
 import numpy as np
+import torch
 import unitree_sdk2py.core.channel as canal
 from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
 from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowState_
@@ -56,6 +57,20 @@ SILENCE = 0.1              # s sans rt/arm_sdk = canal considéré muet
 MOU = 0.03                 # m de mou de la corde quand le robot est debout
 RELEVE = 2.0               # s pour se relever en Locked Standing
 AU_SOL = 0.45              # m : bassin plus bas = robot au sol
+
+# Marche (API 7105 SetVelocity, LocoClient.Move) : le contrôleur Unitree est fermé ; on le remplace
+# par la politique de marche publiée par Unitree (unitree_rl_gym, deploy/pre_train/g1/motion.pt, BSD-3),
+# avec les valeurs de deploy/deploy_mujoco/configs/g1.yaml. Pas le vrai contrôleur : une doublure.
+POLITIQUE = os.path.expanduser(os.environ.get('G1_POLITIQUE', '~/unitree_rl_gym/deploy/pre_train/g1/motion.pt'))
+DECIMATION = 10                                   # politique à 50 Hz
+KP_PAS = np.array([100, 100, 100, 150, 40, 40] * 2, dtype=float)
+KD_PAS = np.array([2, 2, 2, 4, 2, 2] * 2, dtype=float)
+JAMBES = np.array([-0.1, 0, 0, 0.3, -0.2, 0] * 2, dtype=np.float32)
+ECHELLE_CMD = np.array([2.0, 2.0, 0.25], dtype=np.float32)
+PERIODE = 0.8              # cycle de pas de la politique (s)
+FIN_DE_PAS = 0.4           # s de consigne nulle avant de se figer, au prochain double appui
+RAMPE_MARCHE = 1.0         # rad/s² et m/s² : la consigne monte et descend progressivement
+VITESSE_MAX = (0.6, 0.3, 1.0)   # bornes vx, vy, vyaw appliquées par le jumeau (hypothèse)
 
 NOMS = ['left_hip_pitch', 'left_hip_roll', 'left_hip_yaw', 'left_knee', 'left_ankle_pitch', 'left_ankle_roll',
         'right_hip_pitch', 'right_hip_roll', 'right_hip_yaw', 'right_knee', 'right_ankle_pitch', 'right_ankle_roll',
@@ -103,6 +118,11 @@ def construire():
     return m
 
 
+def gravite(q):
+    w, x, y, z = q
+    return np.array([2 * (-z * x + w * y), -2 * (z * y + w * x), 1 - 2 * (w * w + z * z)])
+
+
 def quat_lacet(q):
     w, x, y, z = q
     return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
@@ -134,6 +154,13 @@ class Jumeau:
         self.image = b''
         self.t = 0.0
         self.journal = []                     # derniers changements de mode, affichés
+        self.vitesse_dem = (0.0, 0.0, 0.0, 0.0)   # vx, vy, vyaw demandés, heure de fin
+        self.v = np.zeros(3)                  # consigne après rampe
+        self.pas = False                      # True = la politique fait des pas
+        self.calme = 0.0
+        self.politique = None
+        self.pose_fin = POSE.copy()
+        self.releve_duree = RELEVE
         self.passer_en(1, 'démarrage')        # comme le robot à l'allumage
 
     # --- harnais --------------------------------------------------------------------
@@ -169,20 +196,74 @@ class Jumeau:
         self.fsm = fsm
         debout = fsm in DEBOUT
         self.d.eq_active[0] = 1 if debout else 0
+        if fsm not in ARM_SDK_ACCEPTE:            # hors mode actif : plus de marche
+            self.pas, self.v[:] = False, 0.0
+            self.vitesse_dem = (0.0, 0.0, 0.0, 0.0)
         if debout and precedent not in DEBOUT:
             # se relève : bassin et articulations vont de la pose actuelle à la pose debout
-            self.releve_t0 = self.t
-            self.releve_q = self.d.qpos[self.qadr].copy()
-            self.releve_p = self.d.body('pelvis').xpos.copy()
-            lacet = quat_lacet(self.d.body('pelvis').xquat)
-            self.releve_quat = np.array([math.cos(lacet / 2), 0, 0, math.sin(lacet / 2)])
-            self.releve_q0 = self.d.body('pelvis').xquat.copy()
-            if np.dot(self.releve_q0, self.releve_quat) < 0:
-                self.releve_q0 = -self.releve_q0
-            self.d.mocap_pos[self.id_tenue] = self.releve_p
-            self.d.mocap_quat[self.id_tenue] = self.releve_q0
+            p = self.d.body('pelvis').xpos.copy()
+            haut = self.bassin_debout.copy(); haut[:2] = p[:2]
+            self.figer(POSE.copy(), haut, RELEVE)
         self.journal = (self.journal + [f't={self.t:5.1f} s  {MODES[fsm]} ({fsm})  par {source}'])[-3:]
         print(self.journal[-1], flush=True)
+
+    def figer(self, pose, p_cible, duree):
+        """Tenue du bassin (remplace l'équilibre) : de la pose actuelle vers pose / p_cible en duree s."""
+        self.releve_t0, self.releve_duree = self.t, duree
+        self.releve_q = self.d.qpos[self.qadr].copy()
+        self.releve_p = self.d.body('pelvis').xpos.copy()
+        self.tenue_p = p_cible
+        self.pose_fin = pose
+        lacet = quat_lacet(self.d.body('pelvis').xquat)
+        self.releve_quat = np.array([math.cos(lacet / 2), 0, 0, math.sin(lacet / 2)])
+        self.releve_q0 = self.d.body('pelvis').xquat.copy()
+        if np.dot(self.releve_q0, self.releve_quat) < 0:
+            self.releve_q0 = -self.releve_q0
+        self.d.mocap_pos[self.id_tenue] = self.releve_p
+        self.d.mocap_quat[self.id_tenue] = self.releve_q0
+        self.d.eq_active[0] = 1
+
+    def demander_vitesse(self, p):
+        """API 7105 (LocoClient.Move / SetVelocity) : {"velocity": [vx, vy, vyaw], "duration": s}."""
+        with self.verrou:
+            if self.fsm not in ARM_SDK_ACCEPTE:
+                return 1, f'Move refusé : robot en {MODES[self.fsm]}, pas en mode actif'
+            if self.politique is None:
+                return 1, 'Move refusé : politique de marche absente (G1_POLITIQUE)'
+            vx, vy, w = (float(v) for v in p['velocity'])
+            vx, vy, w = (max(-b, min(b, v)) for v, b in zip((vx, vy, w), VITESSE_MAX))
+            self.vitesse_dem = (vx, vy, w, time.time() + float(p.get('duration', 1.0)))
+            return 0, ''
+
+    def marcher(self):
+        """À 50 Hz : rampe de la consigne, départ / arrêt des pas, politique."""
+        vx, vy, w, fin = self.vitesse_dem
+        dem = np.array([vx, vy, w]) if time.time() < fin else np.zeros(3)
+        pas_max = RAMPE_MARCHE * DT * DECIMATION
+        self.v = self.v + np.clip(dem - self.v, -pas_max, pas_max)
+        if np.abs(self.v).max() > 1e-6:
+            self.calme = 0.0
+            if not self.pas:
+                self.pas, self.pas_t0 = True, self.t
+                self.action = np.zeros(12, dtype=np.float32)
+                self.cible_jambes = self.d.qpos[self.qadr[:12]].astype(np.float32)
+                self.d.eq_active[0] = 0                 # bassin libre : la politique marche
+        else:
+            self.calme += DT * DECIMATION
+            ph = ((self.t - getattr(self, 'pas_t0', 0.0)) % PERIODE) / PERIODE
+            if self.pas and self.calme >= FIN_DE_PAS and (ph % 0.5) < 0.05:
+                # se fige pieds à plat (double appui), jambes en pose debout en gardant l'angle des pieds
+                self.pas = False
+                pose = POSE.copy(); pose[[2, 8]] = self.d.qpos[[self.qadr[2], self.qadr[8]]]
+                self.figer(pose, self.d.body('pelvis').xpos.copy(), 0.5)
+        if self.pas:
+            q = self.d.qpos[self.qadr[:12]]; dq = self.d.qvel[self.vadr[:12]]
+            ph = ((self.t - self.pas_t0) % PERIODE) / PERIODE
+            obs = np.concatenate([self.d.qvel[3:6] * 0.25, gravite(self.d.qpos[3:7]),
+                                  self.v.astype(np.float32) * ECHELLE_CMD, q - JAMBES, dq * 0.05, self.action,
+                                  [math.sin(2 * math.pi * ph), math.cos(2 * math.pi * ph)]]).astype(np.float32)
+            self.action = self.politique(torch.from_numpy(obs).unsqueeze(0)).detach().numpy().squeeze()
+            self.cible_jambes = self.action * 0.25 + JAMBES
 
     # --- réseau -------------------------------------------------------------------
     def sur_arm_sdk(self, msg):
@@ -207,6 +288,13 @@ class Jumeau:
                 print('refusé :', msg, flush=True)
             return code, ''
         srv._RegistHandler(7101, changer, False)
+
+        def vitesse(p):
+            code, msg = self.demander_vitesse(json.loads(p))
+            if code:
+                print(msg, flush=True)
+            return code, ''
+        srv._RegistHandler(7105, vitesse, False)
         srv.Init(); srv.Start(False)
         return srv
 
@@ -240,28 +328,33 @@ class Jumeau:
         if fsm == 1:
             self.d.ctrl[self.act] = -KD_DAMP * dq
             return 0.0, age, None
-        # debout : relève progressive, puis pose tenue
-        k = min(1.0, (self.t - self.releve_t0) / RELEVE)
-        k = (1 - math.cos(math.pi * k)) / 2
-        cible = (1 - k) * self.releve_q + k * POSE
-        p_cible = self.bassin_debout.copy(); p_cible[:2] = self.releve_p[:2]
-        self.d.mocap_pos[self.id_tenue] = (1 - k) * self.releve_p + k * p_cible
-        qm = (1 - k) * self.releve_q0 + k * self.releve_quat
-        self.d.mocap_quat[self.id_tenue] = qm / np.linalg.norm(qm)
-        if k >= 1:
+        kp, kd = KP.copy(), KD.copy()
+        if self.pas:
+            # pas : jambes par la politique de marche, bassin libre, haut du corps tenu
+            cible = POSE.copy(); cible[:12] = self.cible_jambes
+            kp[:12], kd[:12] = KP_PAS, KD_PAS
+            k = 1.0
+        else:
+            # debout : relève ou fin de pas progressive, puis pose tenue
+            k = min(1.0, (self.t - self.releve_t0) / self.releve_duree)
+            k = (1 - math.cos(math.pi * k)) / 2
+            cible = (1 - k) * self.releve_q + k * self.pose_fin
+            self.d.mocap_pos[self.id_tenue] = (1 - k) * self.releve_p + k * self.tenue_p
+            qm = (1 - k) * self.releve_q0 + k * self.releve_quat
+            self.d.mocap_quat[self.id_tenue] = qm / np.linalg.norm(qm)
+        if k >= 1 and not self.pas:
             if self.a.penche and self.t >= self.a.a:
                 r = math.radians(self.a.penche) / 2
                 qp = np.zeros(4)
                 mujoco.mju_mulQuat(qp, self.releve_quat, np.array([math.cos(r), math.sin(r), 0, 0]))
                 self.d.mocap_quat[self.id_tenue] = qp
-        kp, kd = KP.copy(), KD.copy()
         poids, lacet_cons = 0.0, None
         if c is not None and fsm in ARM_SDK_ACCEPTE and k >= 1:
             poids = min(1.0, max(0.0, c[1]))
             if age > SILENCE and self.a.coupure == 'relache':
                 poids = 0.0
             sl = slice(12, 29)
-            cible[sl] = (1 - poids) * POSE[sl] + poids * c[2]
+            cible[sl] = (1 - poids) * cible[sl] + poids * c[2]
             kp[sl] = (1 - poids) * KP[sl] + poids * c[3]
             kd[sl] = (1 - poids) * KD[sl] + poids * c[4]
             if poids > 0:   # consigne affichée seulement si elle agit encore
@@ -277,6 +370,10 @@ class Jumeau:
         ChannelFactoryInitialize(1, 'lo')
         pub = ChannelPublisher('rt/lowstate', LowState_); pub.Init()
         sub = ChannelSubscriber('rt/arm_sdk', LowCmd_); sub.Init(self.sur_arm_sdk, 10)
+        if os.path.exists(POLITIQUE):
+            self.politique = torch.jit.load(POLITIQUE)
+        else:
+            print('politique de marche absente :', POLITIQUE, '-> Move refusé', flush=True)
         self._srv = self.service_sport()
         rend = mujoco.Renderer(self.m, H, L)
         opt = mujoco.MjvOption()
@@ -286,6 +383,8 @@ class Jumeau:
         while True:
             self.t = k * DT
             with self.verrou:
+                if k % DECIMATION == 0 and self.fsm in ARM_SDK_ACCEPTE and self.politique is not None:
+                    self.marcher()
                 poids, age, lacet_cons = self.couples()
                 mujoco.mj_step(self.m, self.d)
             if k % ETAT_TOUTES == 0:
@@ -313,10 +412,12 @@ class Jumeau:
             (f'JUMEAU G1   mode : {MODES[self.fsm]} ({self.fsm}){sol}', (238, 211, 34)),
             (f't = {self.t:6.1f} s   harnais : {"oui" if self.harnais else "NON"}   bassin a {self.hauteur():.2f} m', None),
             (f'rt/arm_sdk : {etat}   poids {poids:.2f}', None),
+            (f'marche : {"FAIT DES PAS" if self.pas else "pieds immobiles"}   consigne rotation {self.v[2]:+.2f} rad/s'
+             f'   orientation {math.degrees(quat_lacet(self.d.qpos[3:7])):+6.1f} deg', (90, 190, 255) if self.pas else None),
             (f'taille (lacet) : mesure {lacet:+6.1f} deg' + (f'   consigne {math.degrees(lacet_cons):+6.1f} deg' if lacet_cons is not None else '')
              + f'   bassin roulis {roulis:+5.1f} deg', None),
         ]
-        cv2.rectangle(im, (0, 0), (L, 112), (22, 14, 10), -1)
+        cv2.rectangle(im, (0, 0), (L, 138), (22, 14, 10), -1)
         for i, (ligne, coul) in enumerate(lignes):
             if i == 0 and (self.fsm in (0, 1) or sol):
                 coul = (60, 90, 240)

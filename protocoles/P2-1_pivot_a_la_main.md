@@ -1,7 +1,7 @@
 # P2-1 : rotation en marchant, commandée à la main
 
 **Configuration :** debout et suspendu, accroche avec **émerillon**. **Durée :** environ 1 h.
-**Prérequis :** phase 1 terminée (P1-4 réussi).
+**Mode :** actif (FSM 500). **Prérequis :** répétition complète sur le jumeau numérique sans anomalie.
 
 ## Objectif
 
@@ -10,9 +10,27 @@ de rotation : stabilité, dérive au sol, arrêt, reprise par la télécommande.
 
 ## Outil
 
-Un script d'essai (agent arrêté) qui envoie `Move(0, 0, v)` avec une rampe de 1 rad/s², pendant un temps
-donné, puis `Move(0, 0, 0)` ; journalise l'orientation mesurée à 50 Hz ; s'arrête proprement sur Ctrl+C
-(consigne à 0).
+[`robot/essai_pivot.py`](../robot/essai_pivot.py), agent arrêté. Il envoie la consigne du stick de rotation
+(`SetVelocity(0, 0, v)`, API 7105) toutes les 50 ms avec une validité de 0,5 s, rampe de 1 rad/s², freine sur
+l'orientation mesurée pour s'arrêter sur l'angle visé, journalise à 20 Hz, s'arrête proprement sur Ctrl+C
+(consigne ramenée à 0). Il ne touche à aucun moteur : c'est le contrôleur Unitree qui fait les pas.
+Il refuse sans `--confirme-suspendu`, si `main.py` tourne, ou hors mode actif, et s'arrête si le robot en sort,
+si le bassin penche de plus de 10°, ou si le robot ne tourne pas alors qu'il est commandé.
+
+| Étape | Commande |
+|---|---|
+| 0 | `python3 essai_pivot.py --immobile 30 --confirme-suspendu` |
+| 1, 2 | `--angle 15 --vitesse 0.15 --cote gauche` puis `--cote droite` |
+| 3 | `--angle 45 --vitesse 0.15` |
+| 4 | `--angle 45 --vitesse 0.3` |
+| 5 | `--angle 90 --vitesse 0.3` |
+| 6 | `--angle 45 --vitesse 0.3 --allers-retours 10` |
+| 8 | lancer `--angle 90 --vitesse 0.3 --cote gauche`, puis `pkill -9 -f essai_pivot.py` en pleine rotation |
+
+Répétition sur le jumeau : mêmes commandes avec `--jumeau` à la place de `--confirme-suspendu`.
+Sur le jumeau (18/12), 45° à 0,3 rad/s : arrêt à 1 ou 2° de la cible, bassin jusqu'à 6° de roulis pendant les pas,
+et environ 3° de rotation en plus après la dernière consigne, le temps de finir le pas.
+Le jumeau marche avec la politique publiée par Unitree, pas avec le vrai contrôleur : ces chiffres sont à recaler.
 
 ## Préparation au sol
 
