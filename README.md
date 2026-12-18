@@ -6,102 +6,140 @@ Feuille de route pour que le robot d'accueil Unitree G1 d'i-intérim ne fasse pl
 qu'il ait l'air vivant, se tourne vers les gens, bouge pendant qu'il parle, puis se déplace un peu, sans jamais mettre un visiteur en danger.
 
 Agent concerné : l'agent vocal du G1 (dépôt du robot : `g1_agent_interim`).
+borne2life reste **à part de l'agent** : rien n'est ajouté à son `main.py`.
+
+## Le robot réel en vidéo
+
+<!-- VIDÉO YOUTUBE : remplacer ID_VIDEO (deux fois) par l'identifiant de la vidéo, par exemple dQw4w9WgXcQ -->
+[![Le G1 se tourne vers les visiteurs (robot réel)](https://img.youtube.com/vi/ID_VIDEO/hqdefault.jpg)](https://www.youtube.com/watch?v=ID_VIDEO)
+
+*Vidéo à venir : le G1, suspendu au harnais, se tourne vers la personne qu'il voit (essai du 18 décembre 2026).*
+
+## En simulation
+
+| Jumeau numérique : un homme passe devant | Marche simulée : visiteur sur le côté |
+|---|---|
+| ![Jumeau : un homme passe devant le robot](docs/medias/jumeau_passe_devant.gif) | ![Marche simulée](docs/medias/marche_sur_le_cote.gif) |
+| Le jumeau du G1 voit l'homme (silhouette orange) avec sa caméra simulée, `pivot.py` décide, et le robot se tourne en faisant des pas par l'API de marche, comme le vrai. [Vidéo complète](docs/medias/jumeau_passe_devant.mp4) | La décision de `pivot.py` pilote une marche MuJoCo avec la politique publiée par Unitree. [Toutes les vidéos](sim/videos/) |
+
+| Option gardée en réserve : seul le torse tourne |
+|---|
+| ![Le torse tourne, les pieds restent fixes](docs/medias/buste_sur_le_cote.gif) |
+| Piste de départ, mise de côté le 18 décembre : elle commande directement les moteurs de la taille, plus risqué pour l'équilibre (voir [phase 1](docs/phase1_torse.md)). |
+
+## Où on en est (18 décembre 2026)
+
+| Élément | État |
+|---|---|
+| **Se tourner vers les gens** (corps entier, par pas) | **marche sur le robot réel**, suspendu, en mode actif : il se tourne vers le visage le plus proche et s'arrête en face |
+| Jumeau numérique (MuJoCo, PC de calcul) | parle au réseau comme le robot, mêmes modes (Damp, Locked Standing, Start), marche, visiteurs simulés, flux vidéo en direct |
+| Suivi des visages par la caméra du nez | marche (YuNet sur la Thor) ; le hub USB de la prise 2 décroche parfois au redémarrage, à fixer |
+| Détection des visages | jusqu'à environ 1,4 m seulement : court pour l'accueil |
+| Visage (ESP32, 3 écrans OLED) | marche ; les yeux suivent les gens |
+| Haut-parleur intégré | en panne depuis le changement de carte mère (suivi à part avec Unitree) |
+| Gestes des bras (`robot/gestures.py` de l'agent) | 13 gestes prêts |
+| Mains Inspire | démontées |
+| Détection de chute | désactivée |
+
+## Comment il se tourne vers les gens
+
+```
+caméra du nez ─► g1_visage (Thor, YuNet) ─► pont_visages.py (Thor, UDP) ─► suiveur_robot.py (Orin)
+                                                                                │
+                                   pivot.py : visage à plus de 8° → tourne ; à moins de 3° → s'arrête
+                                                                                │
+                         SetVelocity(0, 0, v) toutes les 50 ms, valable 0,5 s (même consigne que le stick)
+                                                                                │
+                                         contrôleur Unitree : il fait les pas et garde l'équilibre
+```
+
+Aucun moteur n'est commandé directement : l'équilibre reste au contrôleur Unitree.
+Sécurités du suiveur : consigne à 0 sans visage ou sans nouvelles de la Thor, pas de rotation si quelqu'un
+est à moins de 0,8 m, arrêt si le bassin penche de plus de 10° ou si le robot sort du mode actif,
+refus si `main.py` tourne, Ctrl+C ramène la consigne à 0. La télécommande reprend la main à tout moment.
+
+## Documents
 
 | Document | Contenu |
 |---|---|
-| [docs/phase1_torse.md](docs/phase1_torse.md) | phase 1 : le torse se tourne, chemin de commande, ce que l'historique du robot nous apprend |
-| [docs/phase2_pivot.md](docs/phase2_pivot.md) | phase 2 : il tourne en marchant |
-| [protocoles/](protocoles/README.md) | protocoles d'essais P1-1 à P2-4, règles de sécurité, fiche d'essai |
-| [sim/](sim/README.md) | simulations MuJoCo et tests |
+| [docs/phase2_pivot.md](docs/phase2_pivot.md) | se tourner en marchant (prioritaire) |
+| [docs/phase1_torse.md](docs/phase1_torse.md) | tourner seulement le torse (en réserve) |
+| [protocoles/](protocoles/README.md) | protocoles d'essais, règles de sécurité, fiche d'essai, résultats |
+| [sim/](sim/README.md) | simulations MuJoCo, jumeau numérique, tests |
+| [robot/](robot/) | outils qui tournent sur le robot : essais, relais, suiveur |
+
+## Lancer
+
+**Sur le robot** (Orin, dossier `~/borne2life_essais`), robot suspendu, mode actif (Damp → Locked Standing → Start),
+`main.py` arrêté, télécommande en main. Utiliser `/usr/bin/python3` (le Python de conda n'a pas le SDK).
+
+```bash
+# sur la Thor : relais des visages (lecture seule)
+docker run --rm --name borne2life_pont --network host --ipc host --user 1000:1000 \
+  -v ~/borne2life_pont:/pont g1_ros_cameras python3 -u /pont/pont_visages.py
+
+# sur l'Orin
+/usr/bin/python3 suiveur_robot.py --a-blanc               # n'envoie rien, affiche ce qu'il ferait
+/usr/bin/python3 suiveur_robot.py --confirme-suspendu     # le robot se tourne vers les gens
+/usr/bin/python3 essai_pivot.py --angle 15 --vitesse 0.15 --confirme-suspendu   # pivot commandé à la main (P2-1)
+```
+
+**Sur le jumeau** (PC de calcul, dossier `~/borne2life_jumeau`) : voir [sim/README.md](sim/README.md).
 
 ## Le principe
 
 1. **Vivant avant mobile.** L'effet « borne » vient d'un robot figé, pas d'un robot qui ne marche pas.
-   Un robot qui regarde, se tourne et fait des gestes ne ressemble plus à une borne, même s'il reste à sa place.
 2. **Chaque niveau ajoute un risque.** On ne passe au niveau suivant que quand le précédent tient une journée entière sans intervention.
 3. **Le G1 pèse environ 35 kg.** Tout déplacement se fait lentement, dans une zone marquée, avec une personne de l'équipe qui a la télécommande en main.
-
-## Où on en est (17 décembre 2026)
-
-| Élément | État |
-|---|---|
-| Visage (ESP32, 3 écrans OLED) | marche ; l'agent lui envoie le regard |
-| Suivi des visages par la caméra du nez | **en panne** : la caméra n'est plus détectée en USB |
-| Haut-parleur Anker PowerConf | reconnu, sortie de l'agent ; symptôme à préciser |
-| Gestes des bras (`robot/gestures.py`) | 13 gestes prêts (saluer, grande salutation, applaudir, cœur, mains levées...) |
-| Mains Inspire | démontées : pas de mouvement des doigts |
-| Commande de marche Unitree (`LocoClient`) | utilisée seulement pour les modes (debout, assis, amorti) |
-| Détection de chute | désactivée |
-| Détection d'obstacle ou de personne trop proche | absente |
+4. **Simulation d'abord.** Chaque outil est rejoué sur le jumeau numérique avant le robot.
 
 ## Phase 0 : un socle fiable
 
-Avant d'ajouter du mouvement, l'accueil de base doit tenir.
-
-- [ ] Rebrancher ou remplacer la caméra du nez ; le suivi des visages repart.
-- [ ] Régler le problème de l'Anker.
+- [x] Caméra du nez rebranchée ; le suivi des visages repart.
+- [ ] Fixer le hub USB de la prise 2 de la Thor (il décroche au redémarrage).
 - [ ] Une journée complète d'accueil sans redémarrage ni intervention.
 
-**Terminé quand :** une journée d'ouverture passe sans qu'on touche au robot.
+## Phase 2 (prioritaire) : il se tourne vers les gens en marchant
 
-## Phase 1 : il tourne le torse (aucun risque de chute)
+Ordre retenu le 18 décembre : on fait tourner **tout le robot** par l'API de marche Unitree, avant (et peut-être à la place de) la phase 1.
 
-Le robot reste à sa place, les pieds ne bougent pas.
-
-- [ ] **Tourner le torse vers le visiteur** : le visage repéré par la caméra sort du centre de l'image (plus de 8°), le torse tourne vers lui jusqu'à l'avoir en face (moins de 3°). Butée à 45° de chaque côté, 0,5 rad/s au plus. Personne pendant 3 s : retour face à l'entrée. **Simulé** (`sim/`, vidéos `buste_*.mp4`, 7 tests).
-- [ ] Valider sur le robot la commande de la taille (articulation `waist_yaw`) sans perturber l'équilibre.
-  Protocoles [P1-1 à P1-4](protocoles/README.md). Essais **debout et suspendu** (pieds au sol, harnais avec un peu de mou), télécommande en main :
-  1. taille seule, commandée à la main ;
-  2. branchée sur la détection de visage ;
-  3. avec les gestes des bras.
-  Avant le premier essai : vérifier le mou des câbles (Anker, ESP32 du visage, alimentation).
-- [ ] **Attente vivante** : quand personne n'est là, petits mouvements lents et aléatoires (léger balancement, regard qui balaie la salle, bras qui bougent un peu). Jamais deux fois le même enchaînement de suite.
-- [ ] **Salut à l'arrivée** : geste `saluer` quand un nouveau visiteur s'approche, une seule fois par personne.
-- [ ] **Gestes pendant qu'il parle** : de petits mouvements de bras pendant les réponses, choisis selon le ton (accueil, explication, au revoir).
-- [ ] **Bouton d'arrêt** : un réglage qui coupe tous ces mouvements d'un coup (pour une visite sensible ou une panne).
-
-**Garde-fous :**
-- amplitudes et vitesses plafonnées dans `config.py` ;
-- aucun geste pendant un appel d'assistance ni pendant le jeu ;
-- les gestes ne doivent jamais faire dériver l'équilibre.
-
-**Terminé quand :** des visiteurs (ou l'équipe) ne le décrivent plus comme « une borne », et une journée passe sans incident.
-
-## Phase 2 : il tourne en marchant (risque faible)
-
-Le robot pivote vers le visiteur en faisant des pas sur place, sans avancer. C'est ce qui lève la limite
-de la phase 1 : torse en butée à 45° + demi-champ de la caméra 40°, un visiteur au-delà de 85° est perdu.
-
-- [ ] Rotation lente avec la commande de marche Unitree (`Move(0, 0, vitesse)`, comme le stick de rotation de la télécommande) : debout immobile, il se tourne quand il voit quelqu'un, se fige une fois en face. **Simulé** avec de vrais pas (`sim/simulation_marche.py`, vidéos `marche_*.mp4`).
-- [ ] Limiter la rotation à quelques dizaines de degrés de chaque côté de sa position de départ.
-- [ ] Retour automatique face à l'entrée quand personne n'est là.
-- [ ] Pas de rotation si quelqu'un est très proche (à moins d'un bras).
-- [ ] Arrêt immédiat de toute rotation si la télécommande reprend la main.
+- [x] Jumeau numérique qui répond à l'API de marche, avec visiteurs simulés.
+- [x] Outil de pivot commandé à la main ([P2-1](protocoles/P2-1_pivot_a_la_main.md)), répété sur le jumeau.
+- [x] Suivi en direct sur le robot réel, suspendu : validé à blanc puis en vrai.
+- [ ] Seuil de distance à deux niveaux (s'arrêter sous 0,8 m, repartir au-delà de 1 m) : évite les à-coups.
+- [ ] Retour face à l'entrée quand personne n'est là.
+- [ ] Voir plus loin que 1,4 m (réglage de la détection, avec le responsable de `g1_visage`).
+- [ ] P2-1 complet sur le robot (dérive au sol, coupure du programme en pleine rotation).
+- [ ] Libre, dans une zone marquée ([P2-3](protocoles/P2-3_pivot_libre_zone_marquee.md)), puis une semaine d'accueil ([P2-4](protocoles/P2-4_semaine_accueil.md)).
 
 **Terminé quand :** une semaine de pivots sans perte d'équilibre ni dérive de position.
+
+## Phase 1 (en réserve) : seul le torse tourne
+
+Tourner la taille par `rt/arm_sdk`, pieds fixes. Simulé et répété sur le jumeau ([P1-1](protocoles/P1-1_taille_a_la_main.md)),
+mais pas essayé sur le robot : on commande alors directement les moteurs, et une taille relâchée a déjà fait perdre
+l'équilibre au robot. Pourrait servir plus tard à affiner le regard (±10 à 15°) une fois le corps tourné.
 
 ## Phase 3 : quelques pas encadrés (risque réel)
 
 Seulement pour des démonstrations, jamais en libre service.
 
-- [ ] **Détecter les gens et les obstacles** devant lui avant de bouger (caméra de profondeur ou caméra frontale).
-- [ ] **Avancer d'un ou deux pas pour accueillir, puis revenir à sa place**, à vitesse très lente.
-- [ ] **Zone marquée au sol** : il n'en sort jamais.
-- [ ] **Une personne de l'équipe** à côté, télécommande en main, pendant toute la démonstration.
+- [ ] Détecter les gens et les obstacles devant lui avant de bouger.
+- [ ] Avancer d'un ou deux pas pour accueillir, puis revenir à sa place, très lentement.
+- [ ] Zone marquée au sol, une personne de l'équipe à la télécommande.
 - [ ] Réactiver la détection de chute.
-- [ ] Valider le scénario d'abord sur un espace vide, puis avec l'équipe, puis seulement devant du public.
 
 **Terminé quand :** dix démonstrations encadrées sans incident.
 
 ## Règles qui ne changent pas
 
-- `main.py` est toujours lancé à la main ; pas de démarrage automatique.
+- `main.py` est toujours lancé à la main ; pas de démarrage automatique ; borne2life n'y est pas intégré.
 - Pas d'appel aux services Unitree non documentés.
-- Aucune marche en libre service à l'accueil tant que la phase 3 n'est pas validée.
+- Aucun essai sur le robot sans harnais tant que P2-1 n'est pas validé.
 - Toute nouvelle fonction de mouvement a un réglage pour la couper.
 
 ## Décisions à prendre avec la direction
 
-- Jusqu'où aller : la phase 1 suffit-elle pour l'accueil au quotidien, et la phase 3 seulement pour les événements ?
-- Qui est la personne responsable de la télécommande pendant les démonstrations ?
+- La rotation du corps entier suffit-elle pour l'accueil au quotidien ?
+- Qui est la personne responsable de la télécommande pendant les essais et les démonstrations ?
 - Où marquer la zone du robot dans l'agence ?
