@@ -10,10 +10,9 @@ borne2life reste **à part de l'agent** : rien n'est ajouté à son `main.py`.
 
 ## Le robot réel en vidéo
 
-<!-- VIDÉO YOUTUBE : remplacer ID_VIDEO (deux fois) par l'identifiant de la vidéo, par exemple dQw4w9WgXcQ -->
-[![Le G1 se tourne vers les visiteurs (robot réel)](https://img.youtube.com/vi/ID_VIDEO/hqdefault.jpg)](https://www.youtube.com/watch?v=ID_VIDEO)
+[![Le G1 se tourne vers les visiteurs (robot réel)](https://img.youtube.com/vi/l0eFOCJpaGE/hqdefault.jpg)](https://youtube.com/shorts/l0eFOCJpaGE)
 
-*Vidéo à venir : le G1, suspendu au harnais, se tourne vers la personne qu'il voit (essai du 18 décembre 2026).*
+*Le G1, suspendu au harnais, se tourne vers la personne qu'il voit (essai du 18 décembre 2026). Cliquer sur l'image pour voir la vidéo.*
 
 ## En simulation
 
