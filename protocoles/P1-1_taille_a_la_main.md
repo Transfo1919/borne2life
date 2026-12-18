@@ -10,7 +10,20 @@ parce qu'une taille relâchée a déjà fait perdre l'équilibre au robot (voir 
 
 ## Outil
 
-Un script d'essai, à écrire avant l'essai (pas l'agent, `main.py` reste arrêté) qui :
+[`robot/essai_taille.py`](../robot/essai_taille.py) (pas l'agent, `main.py` reste arrêté ; le script refuse de
+bouger s'il tourne, et sans `--confirme-suspendu`). Correspondance avec les étapes ci-dessous :
+
+| Étape | Commande |
+|---|---|
+| 0 | `python3 essai_taille.py --sans-mouvement --confirme-suspendu` |
+| 1 à 5 | `python3 essai_taille.py --angle 5 --vitesse 0.2 --confirme-suspendu` (puis 10, 20, 30, 45) |
+| 6, 7 | `--angle 20 --vitesse 0.5`, puis `--angle 45 --vitesse 0.5` |
+| 8 | `--angle 45 --vitesse 0.5 --allers-retours 10` |
+| 9 | lancer `--angle 10 --tenir 30`, puis depuis un autre terminal `pkill -9 -f essai_taille.py` pendant la tenue |
+
+Avant chaque lancement : `--plan` affiche le déroulé sans rien envoyer. Tests sans robot : `python robot/test_essai_taille.py`.
+
+Ce que fait le script :
 
 - commande **seulement** l'articulation 12 (`WaistYaw`) par `rt/arm_sdk`, toutes les autres articulations
   tenues à leur position mesurée au départ, `kp` plein ;
