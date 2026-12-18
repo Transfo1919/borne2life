@@ -4,25 +4,45 @@ Tout se passe sur le PC, rien ne tourne sur le robot.
 
 **Règle :** le robot voit quelqu'un dans son champ de vision, il se tourne vers lui.
 
-Sur le vrai G1, le robot est en mode actif et la rotation est la même consigne que le stick de
-rotation de la télécommande : `LocoClient.Move(0, 0, vitesse)`. Les pas et l'équilibre sont gérés
-par le contrôleur de marche Unitree, comme quand on le tourne à la télécommande.
+- **Phase 1 : le torse seul**, pieds fixes (`Buste` dans `pivot.py`, vidéos `buste_*.mp4`).
+- **Phase 2 : il tourne en marchant** (`Pivot` dans `pivot.py`, vidéos `*.mp4` et `marche_*.mp4`).
 
 | Fichier | Rôle |
 |---|---|
-| `pivot.py` | La décision : visage vu, pas centré -> vitesse de rotation. Sans accès au robot. |
-| `monde.py` | Le robot face à l'entrée et des visiteurs qui suivent un trajet. 5 scénarios. |
-| `test_pivot.py` | 6 tests. |
+| `pivot.py` | Les décisions : `Buste` (phase 1, angle du torse) et `Pivot` (phase 2, vitesse de rotation). Sans accès au robot. |
+| `monde.py` | Le robot face à l'entrée et des visiteurs qui suivent un trajet. 6 scénarios. |
+| `test_pivot.py` | 13 tests : 7 pour le torse, 6 pour le pivot. |
 | `simulation.py` | Une vidéo MuJoCo par scénario avec le modèle G1, plus une vue de dessus. |
 
 ```
 python sim/test_pivot.py
-python sim/simulation.py tous        # -> sim/videos/*.mp4
+python sim/simulation.py tous --phase 1    # -> sim/videos/buste_*.mp4 (torse)
+python sim/simulation.py tous              # -> sim/videos/*.mp4 (pivot)
 ```
 
 Le modèle G1 vient du dépôt voisin `g1_controller_app` ; un autre chemin se donne avec la variable `G1_MODELE`.
 
-## Réglages (`pivot.py`)
+## Phase 1 : le torse
+
+La caméra est sur la tête, qui tourne avec le torse : l'angle vu est relatif au torse.
+
+| Réglage (`ReglagesBuste`) | Valeur | Rôle |
+|---|---|---|
+| `zone_morte` / `arret` | 8° / 3° | part au-delà de 8°, s'arrête bien en face |
+| `limite` | 45° | butée du torse de chaque côté |
+| `vitesse` | 0,5 rad/s | vitesse max du torse |
+| `retour_apres` | 3 s | personne en vue : retour face à l'entrée |
+
+Torse en butée (45°) + demi-champ de la caméra (40°) : au-delà de 85° le visiteur est perdu.
+C'est ce que règle la phase 2.
+
+## Phase 2 : il tourne en marchant
+
+Sur le vrai G1, le robot est en mode actif et la rotation est la même consigne que le stick de
+rotation de la télécommande : `LocoClient.Move(0, 0, vitesse)`. Les pas et l'équilibre sont gérés
+par le contrôleur de marche Unitree, comme quand on le tourne à la télécommande.
+
+### Réglages (`Reglages`)
 
 | Réglage | Valeur | Rôle |
 |---|---|---|
@@ -33,7 +53,7 @@ Le modèle G1 vient du dépôt voisin `g1_controller_app` ; un autre chemin se d
 
 S'il y a plusieurs personnes, il se tourne vers la plus proche.
 
-## Scénarios
+### Scénarios
 
 | Scénario | Ce qu'on vérifie |
 |---|---|
@@ -41,10 +61,11 @@ S'il y a plusieurs personnes, il se tourne vers la plus proche.
 | `sur_le_cote` | visiteur à 35° : il se tourne et s'arrête face à lui |
 | `tourne_autour` | le visiteur fait le tour : il le suit |
 | (test) `pas_de_va_et_vient` | un seul départ en rotation, puis il reste figé |
+| `passe_et_part` | un visiteur passe puis s'en va : le torse revient face à l'entrée (phase 1) |
 | `derriere` | hors du champ : il ne bouge pas |
 | `deux_visiteurs` | il se tourne vers le plus proche |
 
-## Avec de vrais pas : `simulation_marche.py`
+### Avec de vrais pas : `simulation_marche.py`
 
 Comme le vrai robot en mode actif :
 
@@ -68,6 +89,7 @@ Résultat : debout tout du long dans les 5 scénarios, dérive de 0 à 20 cm, ja
 
 ## Limites
 
+- Phase 1 : rendu cinématique (on impose l'angle du torse). Sur le robot, il faudra vérifier que tourner la taille à 0,5 rad/s ne perturbe pas l'équilibre.
 - `simulation.py` : rendu sans pas (le robot pivote d'un bloc), pour lire facilement la décision.
 - `simulation_marche.py`, phase debout : la politique ouverte ne sait que faire des pas, et
   l'équilibre debout du vrai G1 vient du contrôleur Unitree, qui n'est pas public. En simulation,

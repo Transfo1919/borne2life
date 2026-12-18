@@ -1,10 +1,11 @@
 """Monde simulé : le robot au centre, face à l'entrée (axe +x), des visiteurs qui bougent.
 
-La rotation demandée est appliquée telle quelle, comme le ferait le contrôleur de marche
-Unitree en mode actif avec le stick de rotation de la télécommande.
+Phase 1 : seul le torse tourne (pieds fixes).
+Phase 2 : le robot pivote en faisant des pas ; la rotation demandée est appliquée telle
+quelle, comme le ferait le contrôleur de marche Unitree avec le stick de la télécommande.
 """
 import math
-from pivot import Pivot, Reglages, Visiteur
+from pivot import Buste, Pivot, Reglages, Visiteur
 
 
 def ramener(a):
@@ -42,21 +43,28 @@ SCENARIOS = {
     'en_face': (10, [trajet([_p(0, 5, 0), _p(4, 1.5, 0), _p(10, 1.5, 0)])]),
     'sur_le_cote': (12, [trajet([_p(0, 5, 60), _p(4, 2, 35), _p(12, 2, 35)])]),
     'tourne_autour': (20, [trajet([_p(0, 2, 30), _p(6, 2, 90), _p(12, 2, 150), _p(20, 2, 150)])]),
+    'passe_et_part': (14, [trajet([_p(0, 4, 50), _p(3, 2, 30), _p(6, 2, 30), (6.02, None, None), (14, None, None)])]),
     'derriere': (8, [trajet([_p(0, 3, 130), _p(8, 2, 120)])]),
     'deux_visiteurs': (12, [trajet([_p(0, 5, -20), _p(4, 3, -20), _p(12, 3, -20)]),
                             trajet([_p(0, 5, 15), _p(4, 1.6, 15), _p(12, 1.6, 15)])]),
 }
 
 
-def simuler(nom, reglages=None, dt=0.02):
+def simuler(nom, reglages=None, dt=0.02, phase=2):
     duree, trajets = SCENARIOS[nom]
-    piv = Pivot(reglages or Reglages())
-    lacet, t, journal = 0.0, 0.0, []
+    piv = Pivot(reglages or Reglages()) if phase == 2 else Buste()
+    lacet, taille, t, journal = 0.0, 0.0, 0.0, []
     while t <= duree:
         positions = [p for p in (f(t) for f in trajets) if p is not None]
-        vus = [Visiteur(ramener(math.atan2(y, x) - lacet), math.hypot(x, y)) for x, y in positions]
-        vitesse, etat = piv.pas(vus)
-        lacet += vitesse * dt
-        journal.append(dict(t=t, lacet=lacet, taille=0.0, vitesse=vitesse, etat=etat, visiteurs=positions))
+        # la caméra est sur la tête : angle vu = direction - bassin - torse
+        vus = [Visiteur(ramener(math.atan2(y, x) - lacet - taille), math.hypot(x, y)) for x, y in positions]
+        if phase == 2:
+            vitesse, etat = piv.pas(vus)
+            lacet += vitesse * dt
+        else:
+            avant = taille
+            taille, etat = piv.pas(vus, dt)
+            vitesse = (taille - avant) / dt
+        journal.append(dict(t=t, lacet=lacet, taille=taille, vitesse=vitesse, etat=etat, visiteurs=positions))
         t += dt
     return journal

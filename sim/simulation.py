@@ -2,6 +2,7 @@
 
 python sim/simulation.py sur_le_cote          -> sim/videos/sur_le_cote.mp4
 python sim/simulation.py tous                  -> toutes les vidéos
+python sim/simulation.py tous --phase 1        -> phase 1, torse seul : sim/videos/buste_*.mp4
 
 Rendu cinématique : on impose l'orientation du robot. Sur le vrai G1, la rotation est faite
 par le contrôleur de marche Unitree (mode actif), comme avec le stick de la télécommande.
@@ -81,8 +82,8 @@ def carte(e, taille=300, echelle=48):
     return im
 
 
-def video(nom):
-    journal = simuler(nom)
+def video(nom, phase=2):
+    journal = simuler(nom, phase=phase)
     n_vis = len(SCENARIOS[nom][1])
     m = construire(n_vis)
     d = mujoco.MjData(m)
@@ -94,7 +95,7 @@ def video(nom):
     cam = mujoco.MjvCamera()
     cam.lookat[:] = [0.9, 0.5, 0.8]; cam.distance = 4.4; cam.azimuth = 90; cam.elevation = -18
     opt = mujoco.MjvOption()
-    sortie = os.path.join(ICI, 'videos', nom + '.mp4')
+    sortie = os.path.join(ICI, 'videos', ('buste_' if phase == 1 else '') + nom + '.mp4')
     os.makedirs(os.path.dirname(sortie), exist_ok=True)
     pas = max(1, round(1 / (FPS * (journal[1]['t'] - journal[0]['t']))))
     with imageio.get_writer(sortie, fps=FPS, codec='libx264', quality=8, macro_block_size=8) as w:
@@ -112,17 +113,25 @@ def video(nom):
             im = Image.fromarray(r.render()).convert('RGBA')
             im.alpha_composite(carte(e), (L - 320, 20))
             dr = ImageDraw.Draw(im)
-            dr.rectangle([0, 0, 560, 150], fill=(10, 14, 22, 200))
-            dr.text((20, 14), f'borne2life · {nom.replace("_", " ")}', font=F_TITRE, fill=(255, 255, 255))
+            dr.rectangle([0, 0, 700, 150], fill=(10, 14, 22, 200))
+            titre = 'phase 1 · torse' if phase == 1 else 'phase 2 · pivot'
+            dr.text((20, 14), f'borne2life · {titre} · {nom.replace("_", " ")}', font=F_TITRE, fill=(255, 255, 255))
             dr.text((20, 58), f't = {e["t"]:5.1f} s    état : {e["etat"]}', font=F_TEXTE, fill=CYAN)
-            dr.text((20, 90), f'orientation {math.degrees(e["lacet"]):+6.1f}°   rotation {e["vitesse"]:+.2f} rad/s',
-                    font=F_TEXTE, fill=(220, 225, 232))
+            if phase == 1:
+                ligne = f'torse {math.degrees(e["taille"]):+6.1f}°   pieds fixes'
+            else:
+                ligne = f'orientation {math.degrees(e["lacet"]):+6.1f}°   rotation {e["vitesse"]:+.2f} rad/s'
+            dr.text((20, 90), ligne, font=F_TEXTE, fill=(220, 225, 232))
             w.append_data(np.asarray(im.convert('RGB')))
     r.close()
     print('ok', os.path.relpath(sortie, ICI))
 
 
 if __name__ == '__main__':
-    noms = list(SCENARIOS) if sys.argv[1:] == ['tous'] else sys.argv[1:] or ['sur_le_cote']
+    args = sys.argv[1:]
+    phase = 2
+    if '--phase' in args:
+        i = args.index('--phase'); phase = int(args[i + 1]); del args[i:i + 2]
+    noms = list(SCENARIOS) if args == ['tous'] else args or ['sur_le_cote']
     for n in noms:
-        video(n)
+        video(n, phase)

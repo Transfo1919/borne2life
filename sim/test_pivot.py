@@ -1,4 +1,5 @@
 """Tests : le robot voit quelqu'un dans son champ de vision, il se tourne vers lui.
+Phase 1 : le torse seul. Phase 2 : il pivote sur ses pieds.
 
 python sim/test_pivot.py
 """
@@ -40,6 +41,48 @@ def test_derriere():
 def test_deux_visiteurs():
     e = simuler('deux_visiteurs')[-1]
     assert abs(D(direction_visiteur(e, 1) - e['lacet'])) <= 8, 'il se tourne vers le plus proche'
+
+
+# --- phase 1 : le torse ---------------------------------------------------------
+
+def vu_par_la_tete(e, k=0):
+    return D(direction_visiteur(e, k) - e['lacet'] - e['taille'])
+
+
+def test_buste_pieds_fixes():
+    for nom in ('en_face', 'sur_le_cote', 'tourne_autour', 'deux_visiteurs', 'passe_et_part'):
+        assert all(e['lacet'] == 0 for e in simuler(nom, phase=1)), f'{nom} : les pieds ont bougé'
+
+
+def test_buste_en_face():
+    assert all(e['taille'] == 0 for e in simuler('en_face', phase=1))
+
+
+def test_buste_sur_le_cote():
+    e = simuler('sur_le_cote', phase=1)[-1]
+    assert abs(vu_par_la_tete(e)) <= 8 and e['taille'] > 0, 'le torse finit face au visiteur'
+
+
+def test_buste_butee():
+    j = simuler('tourne_autour', phase=1)
+    assert max(abs(D(e['taille'])) for e in j) <= 45 + 1e-6, 'le torse dépasse sa butée'
+    assert any(e['etat'] == 'en butée' for e in j), 'il atteint la butée'
+    # torse à 45° + demi-champ caméra 40° : au-delà de 85° le visiteur est perdu (phase 2)
+    assert j[-1]['etat'] in ('personne', "revient face à l'entrée")
+
+
+def test_buste_derriere():
+    assert all(e['taille'] == 0 for e in simuler('derriere', phase=1))
+
+
+def test_buste_deux_visiteurs():
+    e = simuler('deux_visiteurs', phase=1)[-1]
+    assert abs(vu_par_la_tete(e, 1)) <= 8, 'le torse se tourne vers le plus proche'
+
+
+def test_buste_revient_face_a_l_entree():
+    j = simuler('passe_et_part', phase=1)
+    assert max(D(e['taille']) for e in j) > 20 and abs(j[-1]['taille']) < 1e-9
 
 
 if __name__ == '__main__':

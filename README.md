@@ -37,11 +37,12 @@ Avant d'ajouter du mouvement, l'accueil de base doit tenir.
 
 **Terminé quand :** une journée d'ouverture passe sans qu'on touche au robot.
 
-## Phase 1 : vivant sur place (aucun risque de chute)
+## Phase 1 : il tourne le torse (aucun risque de chute)
 
 Le robot reste à sa place, les pieds ne bougent pas.
 
-- [ ] **Se tourner vers le visiteur** : la tête (regard des OLED) puis le buste suivent le visage repéré par la caméra.
+- [ ] **Tourner le torse vers le visiteur** : le visage repéré par la caméra sort du centre de l'image (plus de 8°), le torse tourne vers lui jusqu'à l'avoir en face (moins de 3°). Butée à 45° de chaque côté, 0,5 rad/s au plus. Personne pendant 3 s : retour face à l'entrée. **Simulé** (`sim/`, vidéos `buste_*.mp4`, 7 tests).
+- [ ] Valider sur le robot la commande de la taille (articulation `waist_yaw`) sans perturber l'équilibre.
 - [ ] **Attente vivante** : quand personne n'est là, petits mouvements lents et aléatoires (léger balancement, regard qui balaie la salle, bras qui bougent un peu). Jamais deux fois le même enchaînement de suite.
 - [ ] **Salut à l'arrivée** : geste `saluer` quand un nouveau visiteur s'approche, une seule fois par personne.
 - [ ] **Gestes pendant qu'il parle** : de petits mouvements de bras pendant les réponses, choisis selon le ton (accueil, explication, au revoir).
@@ -54,11 +55,13 @@ Le robot reste à sa place, les pieds ne bougent pas.
 
 **Terminé quand :** des visiteurs (ou l'équipe) ne le décrivent plus comme « une borne », et une journée passe sans incident.
 
-## Phase 2 : pivoter sur ses pieds (risque faible)
+## Phase 2 : il tourne en marchant (risque faible)
 
-Le robot pivote vers le visiteur, sans avancer.
+Le robot pivote vers le visiteur en faisant des pas sur place, sans avancer. C'est ce qui lève la limite
+de la phase 1 : torse en butée à 45° + demi-champ de la caméra 40°, un visiteur au-delà de 85° est perdu.
 
-- [ ] Rotation lente avec la commande de marche Unitree, limitée à quelques dizaines de degrés de chaque côté de sa position de départ.
+- [ ] Rotation lente avec la commande de marche Unitree (`Move(0, 0, vitesse)`, comme le stick de rotation de la télécommande) : debout immobile, il se tourne quand il voit quelqu'un, se fige une fois en face. **Simulé** avec de vrais pas (`sim/simulation_marche.py`, vidéos `marche_*.mp4`).
+- [ ] Limiter la rotation à quelques dizaines de degrés de chaque côté de sa position de départ.
 - [ ] Retour automatique face à l'entrée quand personne n'est là.
 - [ ] Pas de rotation si quelqu'un est très proche (à moins d'un bras).
 - [ ] Arrêt immédiat de toute rotation si la télécommande reprend la main.
