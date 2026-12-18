@@ -27,6 +27,12 @@ def test_suit_quelqu_un_qui_tourne_autour():
     assert abs(D(direction_visiteur(e) - e['lacet'])) <= 8, D(e['lacet'])
 
 
+def test_pas_de_va_et_vient():
+    j = simuler('sur_le_cote')
+    departs = sum(1 for a, b in zip(j, j[1:]) if a['vitesse'] == 0 and b['vitesse'] != 0)
+    assert departs == 1, f'il tourne une fois puis se fige ({departs} départs)'
+
+
 def test_derriere():
     assert all(e['vitesse'] == 0 for e in simuler('derriere')), 'hors du champ : il ne bouge pas'
 
