@@ -43,6 +43,12 @@ def test_la_taille_est_bien_l_articulation_12():
     assert e.ARTICULATIONS[e.I_LACET] == 12
 
 
+
+def test_refuse_hors_mode_actif():
+    assert e.mode_ok(500) and e.mode_ok(501)
+    for fsm in (None, 0, 1, 4, 2, 3):
+        assert not e.mode_ok(fsm), fsm
+
 if __name__ == '__main__':
     tests = [(n, f) for n, f in globals().items() if n.startswith('test_')]
     ok = 0

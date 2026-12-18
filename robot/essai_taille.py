@@ -1,7 +1,8 @@
 """Essai P1-1 : tourner la taille du G1 à la main, palier par palier (voir protocoles/P1-1_taille_a_la_main.md).
 
 À NE LANCER QUE robot debout et suspendu, harnais avec un peu de mou, quelqu'un à la télécommande,
-agent (main.py) arrêté. Le programme refuse de bouger sans --confirme-suspendu.
+agent (main.py) arrêté, robot en mode actif (FSM 500). Le programme refuse de bouger sans
+--confirme-suspendu, ou si le robot n'est pas en mode actif, et s'arrête s'il en sort.
 
 Principe, repris de robot/arm_sdk.py de l'agent (qui fonctionne sur ce robot) :
 - canal rt/arm_sdk ; motor_cmd[29].q = poids de mélange avec le contrôleur Unitree (0 à 1) ;
@@ -24,6 +25,8 @@ Journal CSV à 50 Hz dans essais/taille_<date>.csv.
 """
 import argparse
 import csv
+import json
+import threading
 import math
 import os
 import signal
@@ -37,6 +40,7 @@ VITESSE_MAX = 0.5         # rad/s
 INCLINAISON_MAX = 5.0     # degrés de roulis ou tangage du bassin -> arrêt
 ECART_SUIVI_MAX = 10.0    # degrés entre consigne et mesure de la taille -> arrêt
 TEMP_MAX = 70             # °C sur le moteur de taille -> arrêt
+MODES_ACTIFS = (500, 501) # rt/arm_sdk n'est utilisé qu'en mode actif ; Damp (1) = robot qui tombe
 
 # --- commande, mêmes valeurs que robot/arm_sdk.py ---------------------------------
 ARTICULATIONS = [15, 16, 17, 18, 19, 20, 21,     # bras gauche
@@ -76,6 +80,10 @@ def plan(base, angle_deg, vitesse, cote, tenir, allers_retours):
     return etapes
 
 
+def mode_ok(fsm):
+    return fsm in MODES_ACTIFS
+
+
 def verifier_reglages(angle, vitesse):
     if not 0 <= angle <= ANGLE_MAX:
         raise SystemExit(f'angle {angle}° refusé : entre 0 et {ANGLE_MAX}° (butée de la phase 1)')
@@ -99,6 +107,17 @@ class Taille:
             canal.ChannelConfigHasInterface = canal.ChannelConfigHasInterface.replace(
                 '/tmp/cdds.LOG', os.path.abspath('cdds_essai.log'))
         ChannelFactoryInitialize(domaine, interface)
+        # Mode du robot, lu au service « sport » (API 7001, lecture seule). Le SDK du robot n'a pas
+        # de fonction GetFsmId : on appelle l'API directement.
+        from unitree_sdk2py.g1.loco.g1_loco_client import LocoClient
+        self._loco = LocoClient()
+        self._loco.SetTimeout(1.0)
+        self._loco.Init()
+        self._loco._RegistApi(7001, 0)
+        fsm = self.fsm()
+        if not mode_ok(fsm):
+            raise SystemExit(f'refusé : robot en mode {fsm} ({"pas de réponse" if fsm is None else "pas actif"}). '
+                             'Mettre en mode actif à la télécommande (Damp -> Locked Standing -> Start, FSM 500). Rien envoyé.')
         # Personne d'autre ne doit écrire dans rt/arm_sdk : deux consignes contradictoires
         # sur le haut du corps = saccades. On écoute 2 s AVANT d'ouvrir notre propre canal.
         autres = []
@@ -118,6 +137,13 @@ class Taille:
             if time.time() - t0 > 5:
                 raise SystemExit('pas de rt/lowstate en 5 s : robot éteint ou réseau absent, rien envoyé')
             time.sleep(0.05)
+
+    def fsm(self):
+        try:
+            code, data = self._loco._Call(7001, '{}')
+            return json.loads(data)['data'] if code == 0 else None
+        except Exception:
+            return None
 
     def positions(self):
         return [self.etat.motor_state[j].q for j in ARTICULATIONS]
@@ -184,6 +210,15 @@ def main():
     signal.signal(signal.SIGINT, lambda *_: arret.__setitem__('raison', 'Ctrl+C'))
     signal.signal(signal.SIGTERM, lambda *_: arret.__setitem__('raison', 'SIGTERM'))
 
+    def surveiller_mode():   # quelqu'un repasse en Damp à la télécommande -> on arrête
+        while arret['raison'] is None and not fini.is_set():
+            fsm = robot.fsm()
+            if not mode_ok(fsm):
+                arret['raison'] = f'robot plus en mode actif (mode {fsm})'
+            fini.wait(0.5)
+    fini = threading.Event()
+    threading.Thread(target=surveiller_mode, daemon=True).start()
+
     with open(journal, 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(['t', 'etape', 'poids', 'lacet_consigne_deg', 'lacet_mesure_deg', 'roulis_deg', 'tangage_deg', 'temp_taille'])
@@ -226,6 +261,7 @@ def main():
             pas('retour sécurité', cons, 1.0)
         for k in range(n - 1, -1, -1):
             pas('rend la main', base, k / n)
+    fini.set()
     print(f'terminé{" (arrêt : " + arret["raison"] + ")" if arret["raison"] else ""}. Journal : {journal}')
 
 

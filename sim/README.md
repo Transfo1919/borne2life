@@ -102,7 +102,12 @@ Résultat : debout tout du long dans les 5 scénarios, dérive de 0 à 20 cm, ja
 
 Un G1 MuJoCo 29 articulations qui parle DDS comme le vrai robot (publie `rt/lowstate`, écoute `rt/arm_sdk`),
 sur le domaine 1 et l'interface `lo` : il ne peut pas parler au robot. Sert à tester `robot/essai_taille.py`
-(index, sens, rampes, arrêts de sécurité, journal) avant le robot. Bassin tenu : l'équilibre n'est PAS simulé.
+(index, sens, rampes, arrêts de sécurité, journal) avant le robot.
+
+Mêmes règles que le robot : il démarre en Damp (il ne se tient pas, il pend au harnais ou tombe avec
+`--sans-harnais`), répond au service `sport` (7001 lecture du mode, 7101 changement) et aux boutons de la
+page web (télécommande), accepte Damp -> Locked Standing (4) -> Start (500), et n'écoute `rt/arm_sdk`
+qu'en 500/501. En mode debout le bassin est tenu : l'équilibre n'est PAS simulé.
 
 ```
 MUJOCO_GL=egl python jumeau.py            # flux en direct sur http://<pc>:8765/
