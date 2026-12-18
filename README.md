@@ -43,6 +43,11 @@ Le robot reste à sa place, les pieds ne bougent pas.
 
 - [ ] **Tourner le torse vers le visiteur** : le visage repéré par la caméra sort du centre de l'image (plus de 8°), le torse tourne vers lui jusqu'à l'avoir en face (moins de 3°). Butée à 45° de chaque côté, 0,5 rad/s au plus. Personne pendant 3 s : retour face à l'entrée. **Simulé** (`sim/`, vidéos `buste_*.mp4`, 7 tests).
 - [ ] Valider sur le robot la commande de la taille (articulation `waist_yaw`) sans perturber l'équilibre.
+  Essais **debout et suspendu** (pieds au sol, harnais avec un peu de mou), télécommande en main :
+  1. taille seule, commandée à la main ;
+  2. branchée sur la détection de visage ;
+  3. avec les gestes des bras.
+  Avant le premier essai : vérifier le mou des câbles (Anker, ESP32 du visage, alimentation).
 - [ ] **Attente vivante** : quand personne n'est là, petits mouvements lents et aléatoires (léger balancement, regard qui balaie la salle, bras qui bougent un peu). Jamais deux fois le même enchaînement de suite.
 - [ ] **Salut à l'arrivée** : geste `saluer` quand un nouveau visiteur s'approche, une seule fois par personne.
 - [ ] **Gestes pendant qu'il parle** : de petits mouvements de bras pendant les réponses, choisis selon le ton (accueil, explication, au revoir).
