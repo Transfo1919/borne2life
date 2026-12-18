@@ -94,6 +94,16 @@ class Taille:
         self._crc = CRC()
         self.etat = None
         ChannelFactoryInitialize(0, 'eth0')
+        # Personne d'autre ne doit écrire dans rt/arm_sdk : deux consignes contradictoires
+        # sur le haut du corps = saccades. On écoute 2 s AVANT d'ouvrir notre propre canal.
+        autres = []
+        ecoute = ChannelSubscriber('rt/arm_sdk', LowCmd_)
+        ecoute.Init(lambda m: autres.append(1), 10)
+        time.sleep(2.0)
+        ecoute.Close()
+        if autres:
+            raise SystemExit(f'refusé : un autre programme écrit dans rt/arm_sdk ({len(autres)} messages en 2 s). '
+                             'Trouver et arrêter ce programme avant l\'essai. Rien envoyé.')
         self._pub = ChannelPublisher('rt/arm_sdk', LowCmd_)
         self._pub.Init()
         self._sub = ChannelSubscriber('rt/lowstate', LowState_)
