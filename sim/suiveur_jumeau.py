@@ -19,7 +19,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pivot import Pivot, Visiteur
+from pivot import Pivot, Visiteur, ramener
 
 URL = 'http://127.0.0.1:8765/camera'
 DT = 0.05
@@ -29,11 +29,15 @@ DUREE_CONSIGNE = 0.5
 
 def main():
     import unitree_sdk2py.core.channel as canal
-    from unitree_sdk2py.core.channel import ChannelFactoryInitialize
+    from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
+    from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowState_
     from unitree_sdk2py.g1.loco.g1_loco_client import LocoClient
     canal.ChannelConfigHasInterface = canal.ChannelConfigHasInterface.replace(
         '/tmp/cdds.LOG', os.path.abspath('cdds_suiveur.log'))
     ChannelFactoryInitialize(1, 'lo')          # jumeau seulement
+    etat_bas = {}
+    sub = ChannelSubscriber('rt/lowstate', LowState_)
+    sub.Init(lambda m: etat_bas.__setitem__('m', m), 10)
     loco = LocoClient(); loco.SetTimeout(1.0); loco.Init()
     for api in (7001, 7105):
         loco._RegistApi(api, 0)
@@ -45,13 +49,17 @@ def main():
     stop = {'v': False}
     signal.signal(signal.SIGINT, lambda *_: stop.__setitem__('v', True))
     piv, v, etat_avant = Pivot(), 0.0, None
+    time.sleep(0.5)
+    lacet0 = etat_bas['m'].imu_state.rpy[2] if 'm' in etat_bas else None   # départ = face à l'entrée
     print('suiveur prêt : lancer un visiteur depuis la page du flux. Ctrl+C pour arrêter.', flush=True)
     while not stop['v']:
         try:
             vus = [Visiteur(x['angle'], x['distance']) for x in json.load(urllib.request.urlopen(URL, timeout=0.5))]
         except Exception:
             vus = []                           # caméra muette = personne : on ne tourne pas
-        voulue, etat = piv.pas(vus)
+        m = etat_bas.get('m')
+        lacet = None if lacet0 is None or m is None else ramener(m.imu_state.rpy[2] - lacet0)
+        voulue, etat = piv.pas(vus, lacet=lacet, dt=DT)
         v += max(-RAMPE * DT, min(RAMPE * DT, voulue - v))
         loco._Call(7105, json.dumps({'velocity': [0.0, 0.0, v], 'duration': DUREE_CONSIGNE}))
         if etat != etat_avant:

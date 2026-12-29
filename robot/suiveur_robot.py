@@ -10,9 +10,13 @@ C'est le contrôleur Unitree qui fait les pas et garde l'équilibre ; aucun mote
   python3 suiveur_robot.py --a-blanc                 # n'envoie RIEN : affiche ce qu'il ferait (commencer par là)
   python3 suiveur_robot.py --confirme-suspendu       # le robot se tourne vers les visages
 
-Sécurités : consigne 0 si plus de visages ou plus de nouvelles du relais (0,5 s) ; pas de rotation si le
-visage le plus proche est à moins de --distance-min ; arrêt si le bassin penche de plus de 10° ou si le
-robot sort du mode actif ; Ctrl+C ramène la consigne à 0.
+Sécurités : consigne 0 si plus de nouvelles du relais (0,5 s) ; pas de rotation si le visage le plus proche
+est à moins de --distance-min, et pas de reprise avant qu'il soit 0,2 m plus loin ; arrêt si le bassin penche
+de plus de 10° ou si le robot sort du mode actif ; Ctrl+C ramène la consigne à 0.
+
+Retour face à l'entrée : la direction du robot AU LANCEMENT est prise comme « face à l'entrée » (le placer
+face à l'entrée avant de lancer). Après --retour-apres secondes sans personne, il y revient.
+--sans-retour pour garder l'ancien comportement.
 """
 import argparse
 import json
@@ -26,7 +30,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pivot import Pivot, Reglages, Visiteur
+from pivot import Pivot, Reglages, Visiteur, ramener
 
 PORT = 8771
 DT = 0.05
@@ -53,6 +57,8 @@ def main():
     p.add_argument('--vitesse', type=float, default=0.2, help='rad/s (au plus 0,3)')
     p.add_argument('--champ', type=float, default=70.0, help='champ horizontal de la caméra du nez (degrés, à recaler)')
     p.add_argument('--distance-min', type=float, default=0.8, help="pas de rotation si quelqu'un est plus près (m)")
+    p.add_argument('--retour-apres', type=float, default=5.0, help="s sans personne avant de revenir face à l'entrée")
+    p.add_argument('--sans-retour', action='store_true', help="ne jamais revenir face à l'entrée")
     a = p.parse_args()
     if not 0 < a.vitesse <= 0.3:
         raise SystemExit('vitesse refusée : au plus 0,3 rad/s')
@@ -115,7 +121,17 @@ def main():
     threading.Thread(target=surveiller, daemon=True).start()
 
     champ = math.radians(a.champ)
-    piv = Pivot(Reglages(champ_camera=champ, vitesse=a.vitesse))
+    piv = Pivot(Reglages(champ_camera=champ, vitesse=a.vitesse, trop_pres=a.distance_min,
+                         repart=a.distance_min + 0.2, retour_apres=None if a.sans_retour else a.retour_apres))
+    # direction de départ = face à l'entrée (lacet de la centrale du robot)
+    lacet0 = None
+    for _ in range(40):
+        if etat.get('m') is not None:
+            lacet0 = etat['m'].imu_state.rpy[2]
+            break
+        time.sleep(0.05)
+    if lacet0 is None and not a.sans_retour:
+        print("pas de nouvelles de la centrale (rt/lowstate) : pas de retour face à l'entrée", flush=True)
     v, dernier, t_aff = 0.0, None, 0.0
     memoire, t_memoire = [], 0.0
     print(('À BLANC : aucune consigne envoyée. ' if a.a_blanc else 'EN DIRECT : le robot va se tourner. ')
@@ -127,13 +143,13 @@ def main():
             memoire, t_memoire = vus, time.time()
         elif frais and time.time() - t_memoire < MEMOIRE:
             vus = memoire                      # trou de détection : on garde le dernier visage vu
-        voulue, etat_piv = piv.pas(vus)
-        proche = min(vus, key=lambda x: x.distance) if vus else None
-        if proche and proche.distance < a.distance_min:
-            voulue, etat_piv = 0.0, 'trop près, ne tourne pas'
-        if not frais:
-            etat_piv = 'pas de nouvelles du relais (Thor)'
         m = etat.get('m')
+        lacet = None if lacet0 is None or m is None else ramener(m.imu_state.rpy[2] - lacet0)
+        proche = min(vus, key=lambda x: x.distance) if vus else None
+        if frais:
+            voulue, etat_piv = piv.pas(vus, lacet=lacet, dt=DT)
+        else:                                  # relais muet : on ne sait pas s'il y a quelqu'un, on ne bouge pas
+            voulue, etat_piv = 0.0, 'pas de nouvelles du relais (Thor)'
         if m is not None:
             r, t, _ = (math.degrees(x) for x in m.imu_state.rpy)
             if max(abs(r), abs(t)) > INCLINAISON_MAX:
@@ -142,6 +158,8 @@ def main():
         v += max(-RAMPE * DT, min(RAMPE * DT, voulue - v))
         envoyer(v)
         texte = etat_piv + (f' : visage à {math.degrees(proche.angle):+.0f}°, {proche.distance:.1f} m' if proche else '')
+        if lacet is not None:
+            texte += f'   (orientation {math.degrees(lacet):+.0f}° par rapport à l\'entrée)'
         if etat_piv != dernier or time.time() - t_aff > 1.0:
             print(f'{time.strftime("%H:%M:%S")}  {texte}   consigne {v:+.2f} rad/s', flush=True)
             dernier, t_aff = etat_piv, time.time()

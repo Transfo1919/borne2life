@@ -16,6 +16,14 @@ class Reglages:
     zone_morte: float = math.radians(8)      # visiteur assez centré : on ne bouge pas
     arret: float = math.radians(3)           # une fois lancé, on tourne jusqu'à être bien en face
     vitesse: float = 0.3                     # rad/s
+    trop_pres: float = 0.8                   # m : quelqu'un plus près, on ne tourne plus...
+    repart: float = 1.0                      # m : ...et on ne repart qu'une fois qu'il est au-delà (pas d'à-coups)
+    retour_apres: float = 5.0                # s sans personne -> retour face à l'entrée (None : jamais)
+
+
+def ramener(a):
+    """Angle ramené entre -pi et +pi."""
+    return (a + math.pi) % (2 * math.pi) - math.pi
 
 
 @dataclass
@@ -28,14 +36,36 @@ class Visiteur:
 class Pivot:
     r: Reglages = field(default_factory=Reglages)
     tourne: bool = False
+    bloque: bool = False         # quelqu'un est (encore) trop près
+    revient: bool = False        # en train de revenir face à l'entrée
+    seul_depuis: float = 0.0
 
-    def pas(self, visiteurs):
-        """Rend (vitesse de rotation, état)."""
+    def pas(self, visiteurs, lacet=None, dt=0.05):
+        """Rend (vitesse de rotation, état).
+
+        lacet : orientation du robot par rapport à l'entrée (rad, + à gauche), mesurée par la
+        centrale du robot ; 0 = face à l'entrée. Sans lacet, pas de retour face à l'entrée.
+        dt : temps depuis l'appel précédent (s).
+        """
         vus = [v for v in visiteurs if abs(v.angle) <= self.r.champ_camera / 2]
         if not vus:
-            self.tourne = False
+            self.tourne = self.bloque = False
+            self.seul_depuis += dt
+            if lacet is not None and self.r.retour_apres is not None and self.seul_depuis >= self.r.retour_apres:
+                ecart = ramener(-lacet)
+                seuil = self.r.arret if self.revient else self.r.zone_morte
+                self.revient = abs(ecart) > seuil
+                if self.revient:
+                    return math.copysign(self.r.vitesse, ecart), "revient face à l'entrée"
             return 0.0, 'personne'
+        self.seul_depuis = 0.0
+        self.revient = False
         cible = min(vus, key=lambda v: v.distance)       # le plus proche
+        # seuil de distance à deux niveaux : stop sous 0,8 m, repart seulement au-delà de 1 m
+        self.bloque = cible.distance < (self.r.repart if self.bloque else self.r.trop_pres)
+        if self.bloque:
+            self.tourne = False
+            return 0.0, 'trop près, ne tourne pas'
         # démarre au-delà de la zone morte, s'arrête seulement une fois bien en face :
         # pas de va-et-vient quand le visiteur est pile à la limite
         seuil = self.r.arret if self.tourne else self.r.zone_morte

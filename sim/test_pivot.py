@@ -43,6 +43,41 @@ def test_deux_visiteurs():
     assert abs(D(direction_visiteur(e, 1) - e['lacet'])) <= 8, 'il se tourne vers le plus proche'
 
 
+def distance_visiteur(e, k=0):
+    x, y = e['visiteurs'][k]
+    return math.hypot(x, y)
+
+
+def test_revient_face_a_l_entree():
+    j = simuler('passe_et_part')
+    assert max(D(e['lacet']) for e in j) > 20, "il s'est tourné vers le visiteur"
+    assert abs(D(j[-1]['lacet'])) <= 3, f"il est revenu face à l'entrée ({D(j[-1]['lacet']):+.1f}°)"
+    parti = next(e['t'] for e in j if not e['visiteurs'])
+    retour = next(e['t'] for e in j if e['etat'] == "revient face à l'entrée")
+    assert 4.9 <= retour - parti <= 5.1, f'il attend 5 s avant de revenir ({retour - parti:.2f} s)'
+
+
+def test_trop_pres_seuil_a_deux_niveaux():
+    j = simuler('trop_pres')
+    for e in j:
+        if e['visiteurs'] and distance_visiteur(e) < 0.8:
+            assert e['vitesse'] == 0, f"t={e['t']:.1f} : à {distance_visiteur(e):.2f} m il ne doit pas tourner"
+    # à 0,9 m après être passé sous 0,8 m : toujours bloqué (pas de reprise entre 0,8 et 1 m)
+    recule = [e for e in j if 8.5 <= e['t'] <= 10]
+    assert all(e['vitesse'] == 0 and e['etat'] == 'trop près, ne tourne pas' for e in recule)
+    # au-delà de 1 m il repart et finit face au visiteur
+    assert any(e['vitesse'] != 0 for e in j if e['t'] > 10)
+    assert abs(D(direction_visiteur(j[-1]) - j[-1]['lacet'])) <= 8
+
+
+def test_pas_de_retour_sans_orientation():
+    from pivot import Pivot
+    p = Pivot()
+    for _ in range(200):
+        v, etat = p.pas([], lacet=None, dt=0.05)
+        assert v == 0 and etat == 'personne'
+
+
 # --- phase 1 : le torse ---------------------------------------------------------
 
 def vu_par_la_tete(e, k=0):

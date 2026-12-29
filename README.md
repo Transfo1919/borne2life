@@ -67,9 +67,12 @@ caméra du nez ─► g1_visage (Thor, YuNet) ─► pont_visages.py (Thor, UDP)
                                          contrôleur Unitree : il fait les pas et garde l'équilibre
 ```
 
+Quand plus personne n'est vu pendant 5 s, il revient face à l'entrée : la direction du robot au lancement
+du suiveur sert de référence (le placer face à l'entrée avant de lancer, `--sans-retour` pour l'enlever).
+
 Aucun moteur n'est commandé directement : l'équilibre reste au contrôleur Unitree.
-Sécurités du suiveur : consigne à 0 sans visage ou sans nouvelles de la Thor, pas de rotation si quelqu'un
-est à moins de 0,8 m, arrêt si le bassin penche de plus de 10° ou si le robot sort du mode actif,
+Sécurités du suiveur : consigne à 0 sans nouvelles de la Thor, pas de rotation si quelqu'un
+est à moins de 0,8 m (et pas de reprise avant 1 m), arrêt si le bassin penche de plus de 10° ou si le robot sort du mode actif,
 refus si `main.py` tourne, Ctrl+C ramène la consigne à 0. La télécommande reprend la main à tout moment.
 
 ## Documents
@@ -120,8 +123,8 @@ Ordre retenu le 18 décembre : on fait tourner **tout le robot** par l'API de ma
 - [x] Jumeau numérique qui répond à l'API de marche, avec visiteurs simulés.
 - [x] Outil de pivot commandé à la main ([P2-1](protocoles/P2-1_pivot_a_la_main.md)), répété sur le jumeau.
 - [x] Suivi en direct sur le robot réel, suspendu : validé à blanc puis en vrai.
-- [ ] Seuil de distance à deux niveaux (s'arrêter sous 0,8 m, repartir au-delà de 1 m) : évite les à-coups.
-- [ ] Retour face à l'entrée quand personne n'est là.
+- [x] Seuil de distance à deux niveaux (s'arrêter sous 0,8 m, repartir au-delà de 1 m) : évite les à-coups. Testé en simulation, pas encore sur le robot.
+- [x] Retour face à l'entrée après 5 s sans personne (direction prise au lancement du suiveur). Testé en simulation, pas encore sur le robot.
 - [ ] Voir plus loin que 1,4 m (réglage de la détection, avec le responsable de `g1_visage`).
 - [ ] P2-1 complet sur le robot (dérive au sol, coupure du programme en pleine rotation).
 - [ ] Libre, dans une zone marquée ([P2-3](protocoles/P2-3_pivot_libre_zone_marquee.md)), puis une semaine d'accueil ([P2-4](protocoles/P2-4_semaine_accueil.md)).

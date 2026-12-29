@@ -106,7 +106,7 @@ def video(nom):
             lacet = lacet_de(d.qpos[3:7])
             vus = [Visiteur(ramener(math.atan2(y - base[1], x - base[0]) - lacet), math.hypot(x - base[0], y - base[1]))
                    for x, y in positions]
-            vitesse, etat = piv.pas(vus)
+            vitesse, etat = piv.pas(vus, lacet=lacet, dt=DT * DECIMATION)
             pas_max = RAMPE * DT * DECIMATION
             v_cmd = v_cmd + float(np.clip(vitesse - v_cmd, -pas_max, pas_max))
             cmd = np.array([0, 0, v_cmd], dtype=np.float32)

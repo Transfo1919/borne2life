@@ -5,11 +5,7 @@ Phase 2 : le robot pivote en faisant des pas ; la rotation demandée est appliqu
 quelle, comme le ferait le contrôleur de marche Unitree avec le stick de la télécommande.
 """
 import math
-from pivot import Buste, Pivot, Reglages, Visiteur
-
-
-def ramener(a):
-    return (a + math.pi) % (2 * math.pi) - math.pi
+from pivot import Buste, Pivot, Reglages, Visiteur, ramener
 
 
 def lisser(t, t0, t1):
@@ -46,6 +42,9 @@ SCENARIOS = {
     'passe_et_part': (14, [trajet([_p(0, 4, 50), _p(3, 2, 30), _p(6, 2, 30), (6.02, None, None), (14, None, None)])]),
     'passe_devant': (12, [trajet([(0, 2.5, 4.0), (2, 2.5, 2.0), (4, 2.5, 0.0), (6, 2.5, -2.0), (8, 2.5, -4.0),
                                   (8.02, None, None), (12, None, None)])]),
+    # s'approche sur le côté jusqu'à 0,7 m, recule à 0,9 m (reste trop près), puis à 1,5 m
+    'trop_pres': (16, [trajet([_p(0, 3, 20), _p(3, 0.7, 30), _p(6, 0.7, 30), _p(8, 0.9, 40), _p(10, 0.9, 40),
+                               _p(12, 1.5, 40), _p(16, 1.5, 40)])]),
     'derriere': (8, [trajet([_p(0, 3, 130), _p(8, 2, 120)])]),
     'deux_visiteurs': (12, [trajet([_p(0, 5, -20), _p(4, 3, -20), _p(12, 3, -20)]),
                             trajet([_p(0, 5, 15), _p(4, 1.6, 15), _p(12, 1.6, 15)])]),
@@ -61,7 +60,7 @@ def simuler(nom, reglages=None, dt=0.02, phase=2):
         # la caméra est sur la tête : angle vu = direction - bassin - torse
         vus = [Visiteur(ramener(math.atan2(y, x) - lacet - taille), math.hypot(x, y)) for x, y in positions]
         if phase == 2:
-            vitesse, etat = piv.pas(vus)
+            vitesse, etat = piv.pas(vus, lacet=lacet, dt=dt)
             lacet += vitesse * dt
         else:
             avant = taille
