@@ -1,7 +1,10 @@
-"""Vidéo de l'étirement des coudes : le modèle du G1 (MuJoCo) joue la séquence de robot/etirement.py.
+"""Vidéo de l'étirement de l'épaule : le modèle du G1 (MuJoCo) joue la séquence de robot/etirement.py.
 
 Pose seulement (pas de physique, le bassin est tenu) : sert à voir le geste et à vérifier que les
-bras ne touchent ni le corps ni l'autre bras.   python sim/video_etirement.py
+bras ne touchent ni le corps ni l'autre bras. L'écart est mesuré sur les vraies pièces (sommets des
+maillages, comme mouvement/corriger_contacts.py), pas sur l'enveloppe de MuJoCo qui est trop grosse.
+
+  python sim/video_etirement.py        (mujoco, scipy, imageio, pillow)
 """
 import math
 import os
@@ -15,6 +18,8 @@ from PIL import Image, ImageDraw, ImageFont
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ICI, '..', 'robot'))
 import etirement as et
+sys.path.insert(0, os.path.join(ICI, '..', 'mouvement'))
+import corriger_contacts as cc
 
 SCENE = os.path.join(ICI, '..', 'externe', 'unitree_rl_gym', 'resources', 'robots', 'g1_description', 'scene_29dof.xml')
 NOMS = ['left_shoulder_pitch', 'left_shoulder_roll', 'left_shoulder_yaw', 'left_elbow',
@@ -38,47 +43,12 @@ def nom_corps(m, b):
     return mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b)
 
 
-def paires_a_surveiller(m):
-    """Paires (géométrie d'un bras, géométrie d'ailleurs) : toutes les formes, collision ou non.
-    On ignore les morceaux voisins d'un même bras (ils se touchent par construction)."""
-    def cote(b):
-        n = nom_corps(m, b)
-        for c in ('left', 'right'):
-            if n.startswith(c) and any(k in n for k in ('shoulder', 'elbow', 'wrist', 'hand', 'rubber')):
-                return c
-        return None
-    bras = [g for g in range(m.ngeom) if cote(m.geom_bodyid[g]) and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH]
-    autres = [g for g in range(m.ngeom) if m.geom_bodyid[g] != 0 and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH]
-    paires = []
-    for g1 in bras:
-        b1, c1 = m.geom_bodyid[g1], cote(m.geom_bodyid[g1])
-        for g2 in autres:
-            b2 = m.geom_bodyid[g2]
-            if cote(b2) == c1:
-                continue                       # même bras
-            if any(k in nom_corps(m, b1) for k in ('shoulder_pitch', 'shoulder_roll')) and 'torso' in nom_corps(m, b2):
-                continue                       # l'articulation de l'épaule est collée au torse par construction
-            if g2 in bras and g2 < g1:
-                continue                       # gauche-droite déjà compté
-            paires.append((g1, g2))
-    return paires
-
-
-def ecart_min(m, d, paires):
-    meilleur, ou = 1e9, ''
-    for g1, g2 in paires:
-        e = mujoco.mj_geomDistance(m, d, g1, g2, 0.2, None)
-        if e < meilleur:
-            meilleur, ou = e, f'{nom_corps(m, m.geom_bodyid[g1])} / {nom_corps(m, m.geom_bodyid[g2])}'
-    return meilleur, ou
-
-
 def main():
     m = mujoco.MjModel.from_xml_path(SCENE)
     m.vis.global_.offwidth, m.vis.global_.offheight = max(m.vis.global_.offwidth, L), max(m.vis.global_.offheight, H)
     d = mujoco.MjData(m)
     adr = [m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n + '_joint')] for n in NOMS]
-    paires = paires_a_surveiller(m)
+    cc.charger()
     r = mujoco.Renderer(m, H, L // 2)
     vues = []
     for az in (180, 125):
@@ -98,9 +68,11 @@ def main():
                 d.qpos[a] = q[i]
             mujoco.mj_forward(m, d)
             if k % 5 == 0:
-                ecart, ou = ecart_min(m, d, paires)
+                q29 = np.zeros(29)
+                q29[15:29], q29[12:15] = q[:14], q[14:17]
+                ecart = cc.ecart(q29) / 100
                 if ecart < ecart_mini[0]:
-                    ecart_mini[:] = [ecart, ou, k * et.DT]
+                    ecart_mini[:] = [ecart, 'bras/bras ou avant-bras/torse', k * et.DT]
             if k % pas:
                 continue
             moitie = []
@@ -110,7 +82,7 @@ def main():
             im = Image.fromarray(np.hstack(moitie))
             dr = ImageDraw.Draw(im)
             dr.rectangle((0, 0, 560, 112), fill=(10, 16, 34))
-            dr.text((20, 12), 'borne2life · étirement des coudes', font=f_titre, fill=(255, 255, 255))
+            dr.text((20, 12), 'borne2life · étirement de l\'épaule', font=f_titre, fill=(255, 255, 255))
             dr.text((20, 64), f't = {k * et.DT:4.1f} s   {nom}', font=f_texte, fill=(120, 220, 255))
             w.append_data(np.asarray(im))
     print(f'ok {sortie} | plus petit écart entre un bras et le reste du corps : {ecart_mini[0] * 100:.1f} cm '

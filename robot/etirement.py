@@ -1,9 +1,10 @@
-"""borne2life : le G1 s'étire les coudes après un moment sans personne.
+"""borne2life : le G1 s'étire l'épaule après un moment sans personne.
 
-Les deux bras se tendent devant lui, les poignets se relèvent, les coudes se plient puis se
-retendent, et les bras redescendent (environ 13 s). Seuls les bras bougent, par rt/arm_sdk comme
-les poses de l'agent (robot/arm_sdk.py) : la taille reste tenue à sa position mesurée, l'équilibre
-reste au contrôleur Unitree.
+Le geste vient d'une vraie vidéo d'étirement (une main sur l'épaule, l'autre bras tendu qui croise
+devant la poitrine et qu'on pousse), passée dans PromptHMR puis GMR, puis corrigée pour que les bras
+ne se touchent jamais : voir mouvement/README.md. Le mouvement des bras est lu dans
+etirement_epaule.json. Seuls les bras bougent, par rt/arm_sdk comme les poses de l'agent
+(robot/arm_sdk.py) : la taille reste tenue à sa position mesurée, l'équilibre reste au contrôleur Unitree.
 
 Utilisé par suiveur_robot.py (--etirement-apres), ou seul pour l'essayer :
 
@@ -11,9 +12,11 @@ Utilisé par suiveur_robot.py (--etirement-apres), ou seul pour l'essayer :
   python3 etirement.py --confirme-suspendu       # robot suspendu, mode actif, main.py arrêté
   python3 etirement.py --jumeau                  # sur le jumeau numérique (domaine 1, lo)
 
-Les bras vont jusqu'à environ 0,6 m devant le robot : ne jamais s'étirer avec quelqu'un devant.
+Les bras restent devant la poitrine (moins de 0,5 m devant le robot) : ne pas s'étirer avec quelqu'un devant.
 """
 import argparse
+import json
+import os
 import math
 import subprocess
 import sys
@@ -39,45 +42,58 @@ BUTEES = {EPAULE: (-177, 153), COUDE: (-60, 120), POIGNET: (-92.5, 92.5)}
 BUTEES_ROULIS = {0: (-91, 129), 7: (-129, 91)}   # le roulis n'est pas symétrique
 VITESSE_MAX = math.radians(120)    # rad/s : aucune articulation ne va plus vite pendant l'étirement
 
-
-def _pose(base, epaule=None, coude=None, poignet=None, ecart=None):
-    """Pose des deux bras (symétrique), en degrés ; None = position de départ.
-    ecart : bras écartés vers l'extérieur (roulis + à gauche, - à droite)."""
-    q = list(base)
-    for cote in (0, 7):
-        for i, v in ((EPAULE, epaule), (COUDE, coude), (POIGNET, poignet)):
-            if v is not None:
-                q[cote + i] = math.radians(v)
-        if ecart is not None:
-            q[cote + ROULIS] = math.radians(ecart if cote == 0 else -ecart)
-    return q
+FICHIER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'etirement_epaule.json')
+PRISE, RETOUR = 2.5, 2.5           # s pour rejoindre le début du geste, puis revenir au repos
+RALENTI = 1.0                      # > 1 : tout le geste plus lent que la vidéo
+VITESSE_GESTE = 0.9 * VITESSE_MAX  # les passages plus rapides dans la vidéo sont joués au ralenti
 
 
-def sequence(base):
-    """Étapes [(durée en s, pose visée, nom)] à partir de la position mesurée des bras."""
-    # bras tendus devant, à l'horizontale, écartés de 20° : coudes pliés, les mains ne se touchent pas
-    devant = dict(epaule=-80, coude=90, ecart=20)
-    return [
-        (2.5, _pose(base, poignet=0, **devant), 'bras tendus devant'),
-        (1.0, _pose(base, poignet=-35, **devant), 'poignets relevés'),
-        (1.5, _pose(base, poignet=-35, **devant), 'tient'),
-        (2.0, _pose(base, epaule=-80, coude=-30, poignet=0, ecart=20), 'coudes pliés'),
-        (1.0, _pose(base, epaule=-80, coude=-30, poignet=0, ecart=20), 'tient'),
-        (2.0, _pose(base, poignet=0, **devant), 'coudes tendus'),
-        (0.5, _pose(base, poignet=0, **devant), 'tient'),
-        (2.5, list(base), 'retour'),
-    ]
+def charger(fichier=FICHIER):
+    """(images/s, liste de poses des 14 articulations des bras) : ordre gauche puis droite, comme q[0:14]."""
+    with open(fichier, encoding='utf-8') as f:
+        mv = json.load(f)
+    return mv['fps'], mv['images']
 
 
-def echantillons(base, dt=DT):
-    """Poses successives toutes les dt secondes (passages en douceur), puis la position de départ."""
-    q0 = list(base)
-    for duree, cible, nom in sequence(base):
-        n = max(1, round(duree / dt))
-        for k in range(1, n + 1):
-            u = (1 - math.cos(math.pi * k / n)) / 2         # départ et arrivée sans à-coup
-            yield [q0[i] + (cible[i] - q0[i]) * u for i in range(17)], nom
-        q0 = cible
+def sequence(base, fichier=FICHIER):
+    """Étapes [(durée en s, nom)]."""
+    n = sum(1 for _ in _parcours(*charger(fichier)))
+    return [(PRISE, 'début du geste'), (n * DT, 'étirement'), (RETOUR, 'retour')]
+
+
+def _lisse(de, vers, duree, dt, nom):
+    n = max(1, round(duree / dt))
+    for k in range(1, n + 1):
+        u = (1 - math.cos(math.pi * k / n)) / 2         # départ et arrivée sans à-coup
+        yield [de[i] + (vers[i] - de[i]) * u for i in range(17)], nom
+
+
+def _parcours(fps, images, dt=DT):
+    """Positions successives dans la vidéo (en images, à virgule), une par pas de dt.
+    On avance au rythme de la vidéo (divisé par RALENTI), sauf là où une articulation irait plus vite
+    que VITESSE_GESTE : là, on avance moins vite (le bras qui se tend d'un coup, par exemple)."""
+    rapide = [max(abs(b - a) for a, b in zip(images[i], images[i + 1])) for i in range(len(images) - 1)]
+    x, fin = 0.0, len(images) - 1
+    while x < fin:
+        pas = fps * dt / RALENTI
+        # rad par image : le plus rapide des morceaux que ce pas peut traverser
+        v = max(rapide[min(k, fin - 1)] for k in range(int(x), int(x + pas) + 1))
+        if v > 0:
+            pas = min(pas, VITESSE_GESTE * dt / v)
+        x = min(x + pas, fin)
+        yield x
+
+
+def echantillons(base, dt=DT, fichier=FICHIER):
+    """Poses successives toutes les dt secondes, puis la position de départ. La taille reste à base."""
+    fps, images = charger(fichier)
+    poses = [list(im) + list(base[14:]) for im in images]
+    yield from _lisse(base, poses[0], PRISE, dt, 'début du geste')
+    for x in _parcours(fps, images, dt):
+        i = min(int(x), len(poses) - 2)
+        u = x - i
+        yield [poses[i][a] + (poses[i + 1][a] - poses[i][a]) * u for a in range(17)], 'étirement'
+    yield from _lisse(poses[-1], base, RETOUR, dt, 'retour')
 
 
 class Etirement:
@@ -123,14 +139,16 @@ class Etirement:
             time.sleep(DT)
 
 
-def brancher_sdk(domaine, interface, a_blanc):
-    """(publier, lire_bras, etat) branchés sur le SDK Unitree."""
+def brancher_sdk(domaine, interface, a_blanc, initialiser=True):
+    """(publier, lire_bras, etat) branchés sur le SDK Unitree.
+    initialiser=False : le programme appelant a déjà fait ChannelFactoryInitialize (suiveur_robot.py)."""
     sys.path.insert(0, '/home/unitree/unitree_sdk2_python')
     from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
     from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
     from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
     from unitree_sdk2py.utils.crc import CRC
-    ChannelFactoryInitialize(domaine, interface)
+    if initialiser:
+        ChannelFactoryInitialize(domaine, interface)
     etat = {}
     sub = ChannelSubscriber('rt/lowstate', LowState_)
     sub.Init(lambda m: etat.__setitem__('m', m), 10)
@@ -168,9 +186,9 @@ def main():
     a = p.parse_args()
     if a.a_blanc:
         base = [0.0] * 17
-        for duree, _, nom in sequence(base):
+        for duree, nom in sequence(base):
             print(f'{duree:4.1f} s  {nom}')
-        print(f'total {sum(d for d, _, _ in sequence(base)):.1f} s (+ {DUREE_RENDU:.0f} s pour rendre la main)')
+        print(f'total {sum(d for d, _ in sequence(base)):.1f} s (+ {DUREE_RENDU:.0f} s pour rendre la main)')
         return
     if a.confirme_suspendu and subprocess.run(['pgrep', '-f', 'main.py'], capture_output=True, text=True).stdout.strip():
         raise SystemExit("refusé : main.py tourne (l'agent utilise aussi rt/arm_sdk).")

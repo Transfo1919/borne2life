@@ -1,4 +1,4 @@
-"""Tests de l'étirement des coudes (sans robot).
+"""Tests de l'étirement de l'épaule (sans robot).
 
 python robot/test_etirement.py
 """
@@ -48,8 +48,8 @@ def test_finit_a_la_position_de_depart():
 
 
 def test_duree():
-    total = sum(d for d, _, _ in et.sequence([0.0] * 17))
-    assert 10 <= total <= 16, total
+    total = sum(d for d, _ in et.sequence([0.0] * 17))
+    assert 15 <= total <= 35, total
 
 
 def _faux_robot(base):
@@ -78,11 +78,11 @@ def test_interrompu_les_bras_redescendent():
 
     def publier(q, poids):
         vrai_publier(q, poids)
-        if len(envoye) == 200:               # au milieu de l'étirement : quelqu'un arrive
+        if len(envoye) == 400:               # au milieu de l'étirement : quelqu'un arrive
             e.stop.set()
     e.publier = publier
     e.jouer(afficher=lambda *_: None)
-    assert len(envoye) < 200 + round(1.5 / et.DT) + round(et.DUREE_RENDU / et.DT) + 2
+    assert len(envoye) < 400 + round(1.5 / et.DT) + round(et.DUREE_RENDU / et.DT) + 2
     assert envoye[-1] == (base, 0.0)
     # pas de saut pendant la redescente
     for (a, _), (b, _) in zip(envoye, envoye[1:]):

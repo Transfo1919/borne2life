@@ -17,6 +17,10 @@ de plus de 10° ou si le robot sort du mode actif ; Ctrl+C ramène la consigne �
 Retour face à l'entrée : la direction du robot AU LANCEMENT est prise comme « face à l'entrée » (le placer
 face à l'entrée avant de lancer). Après --retour-apres secondes sans personne, il y revient.
 --sans-retour pour garder l'ancien comportement.
+
+Étirement : après --etirement-apres secondes sans personne (5 min par défaut), revenu face à l'entrée, le
+robot s'étire l'épaule (etirement.py, bras seulement, ~25 s). Si quelqu'un arrive, les bras redescendent
+(1,5 s) puis il se tourne vers lui. --etirement-apres 0 : jamais. À blanc, il l'annonce sans bouger.
 """
 import argparse
 import json
@@ -31,6 +35,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pivot import Pivot, Reglages, Visiteur, ramener
+import etirement
 
 PORT = 8771
 DT = 0.05
@@ -59,6 +64,7 @@ def main():
     p.add_argument('--distance-min', type=float, default=0.8, help="pas de rotation si quelqu'un est plus près (m)")
     p.add_argument('--retour-apres', type=float, default=5.0, help="s sans personne avant de revenir face à l'entrée")
     p.add_argument('--sans-retour', action='store_true', help="ne jamais revenir face à l'entrée")
+    p.add_argument('--etirement-apres', type=float, default=300.0, help='s sans personne avant de s\'étirer (0 : jamais)')
     a = p.parse_args()
     if not 0 < a.vitesse <= 0.3:
         raise SystemExit('vitesse refusée : au plus 0,3 rad/s')
@@ -132,6 +138,12 @@ def main():
         time.sleep(0.05)
     if lacet0 is None and not a.sans_retour:
         print("pas de nouvelles de la centrale (rt/lowstate) : pas de retour face à l'entrée", flush=True)
+    etire = None
+    if a.etirement_apres > 0 and not a.a_blanc:
+        publier, lire_bras, _ = etirement.brancher_sdk(0, 'eth0', False, initialiser=False)
+        etire = etirement.Etirement(publier, lire_bras)
+    fil_etire = None
+    t_personne = time.time()               # dernier visage vu (ou dernier étirement)
     v, dernier, t_aff = 0.0, None, 0.0
     memoire, t_memoire = [], 0.0
     print(('À BLANC : aucune consigne envoyée. ' if a.a_blanc else 'EN DIRECT : le robot va se tourner. ')
@@ -146,10 +158,28 @@ def main():
         m = etat.get('m')
         lacet = None if lacet0 is None or m is None else ramener(m.imu_state.rpy[2] - lacet0)
         proche = min(vus, key=lambda x: x.distance) if vus else None
+        if vus:
+            t_personne = time.time()
         if frais:
             voulue, etat_piv = piv.pas(vus, lacet=lacet, dt=DT)
         else:                                  # relais muet : on ne sait pas s'il y a quelqu'un, on ne bouge pas
             voulue, etat_piv = 0.0, 'pas de nouvelles du relais (Thor)'
+        # étirement : seulement au calme, face à l'entrée, relais qui répond
+        en_etirement = fil_etire is not None and fil_etire.is_alive()
+        if en_etirement:
+            if vus and not etire.stop.is_set():
+                etire.stop.set()               # quelqu'un arrive : les bras redescendent d'abord
+            voulue, etat_piv = 0.0, 'étirement' + (' interrompu, les bras redescendent' if etire.stop.is_set() else '')
+        elif (a.etirement_apres > 0 and frais and etat_piv == 'personne' and abs(v) < 1e-3
+              and time.time() - t_personne >= a.etirement_apres):
+            t_personne = time.time()           # le prochain, pas avant un autre délai complet
+            if etire is None:
+                print(f'{time.strftime("%H:%M:%S")}  (à blanc) lancerait l\'étirement', flush=True)
+            else:
+                fil_etire = threading.Thread(target=etire.jouer, kwargs={'afficher': lambda t: print(
+                    f'{time.strftime("%H:%M:%S")}  {t}', flush=True)}, daemon=True)
+                fil_etire.start()
+                voulue, etat_piv = 0.0, 'étirement'
         if m is not None:
             r, t, _ = (math.degrees(x) for x in m.imu_state.rpy)
             if max(abs(r), abs(t)) > INCLINAISON_MAX:
@@ -165,6 +195,9 @@ def main():
             dernier, t_aff = etat_piv, time.time()
         time.sleep(DT)
     print(f'ARRÊT : {stop["raison"]} -> consigne ramenée à 0', flush=True)
+    if fil_etire is not None and fil_etire.is_alive():
+        etire.stop.set()                       # les bras redescendent en douceur avant de quitter
+        fil_etire.join(5)
     while abs(v) > 1e-6:
         v -= max(-RAMPE * DT, min(RAMPE * DT, v))
         envoyer(v); time.sleep(DT)

@@ -36,6 +36,11 @@ au quotidien, il doit devenir une partie de l'agent :
 | ![Jumeau : un homme passe devant le robot](docs/medias/jumeau_passe_devant.gif) | ![Marche simulée](docs/medias/marche_sur_le_cote.gif) |
 | Le jumeau du G1 voit l'homme (silhouette orange) avec sa caméra simulée, `pivot.py` décide, et le robot se tourne en faisant des pas par l'API de marche, comme le vrai. [Vidéo complète](docs/medias/jumeau_passe_devant.mp4) | La décision de `pivot.py` pilote une marche MuJoCo avec la politique publiée par Unitree. [Toutes les vidéos](sim/videos/) |
 
+| Étirement de l'épaule, après 5 minutes sans personne |
+|---|
+| ![Le G1 s'étire l'épaule](docs/medias/etirement.gif) |
+| Geste tiré d'une vraie vidéo d'étirement (PromptHMR puis GMR), corrigé pour que les bras ne se touchent jamais (2,8 cm au plus près). Bras seulement, par `rt/arm_sdk`. Toute la chaîne : [mouvement/](mouvement/README.md). [Vidéo](sim/videos/etirement.mp4) |
+
 | Option gardée en réserve : seul le torse tourne |
 |---|
 | ![Le torse tourne, les pieds restent fixes](docs/medias/buste_sur_le_cote.gif) |
@@ -83,7 +88,8 @@ refus si `main.py` tourne, Ctrl+C ramène la consigne à 0. La télécommande re
 | [docs/phase1_torse.md](docs/phase1_torse.md) | tourner seulement le torse (en réserve) |
 | [protocoles/](protocoles/README.md) | protocoles d'essais, règles de sécurité, fiche d'essai, résultats |
 | [sim/](sim/README.md) | simulations MuJoCo, jumeau numérique, tests |
-| [robot/](robot/) | outils qui tournent sur le robot : essais, relais, suiveur |
+| [robot/](robot/) | outils qui tournent sur le robot : essais, relais, suiveur, étirement |
+| [mouvement/](mouvement/README.md) | d'une vidéo au geste du robot : PromptHMR, GMR (.pkl), correction des contacts |
 
 ## Lancer
 
@@ -98,6 +104,7 @@ docker run --rm --name borne2life_pont --network host --ipc host --user 1000:100
 # sur l'Orin
 /usr/bin/python3 suiveur_robot.py --a-blanc               # n'envoie rien, affiche ce qu'il ferait
 /usr/bin/python3 suiveur_robot.py --confirme-suspendu     # le robot se tourne vers les gens
+/usr/bin/python3 etirement.py --a-blanc                   # l'étirement seul : affiche la séquence
 /usr/bin/python3 essai_pivot.py --angle 15 --vitesse 0.15 --confirme-suspendu   # pivot commandé à la main (P2-1)
 ```
 
@@ -125,6 +132,7 @@ Ordre retenu le 18 décembre : on fait tourner **tout le robot** par l'API de ma
 - [x] Suivi en direct sur le robot réel, suspendu : validé à blanc puis en vrai.
 - [x] Seuil de distance à deux niveaux (s'arrêter sous 0,8 m, repartir au-delà de 1 m) : évite les à-coups. Testé en simulation, pas encore sur le robot.
 - [x] Retour face à l'entrée après 5 s sans personne (direction prise au lancement du suiveur). Testé en simulation, pas encore sur le robot.
+- [x] Étirement de l'épaule après 5 min sans personne (`--etirement-apres`), interrompu si quelqu'un arrive. Testé en simulation (pose seule), pas encore sur le jumeau ni le robot.
 - [ ] Voir plus loin que 1,4 m (réglage de la détection, avec le responsable de `g1_visage`).
 - [ ] P2-1 complet sur le robot (dérive au sol, coupure du programme en pleine rotation).
 - [ ] Libre, dans une zone marquée ([P2-3](protocoles/P2-3_pivot_libre_zone_marquee.md)), puis une semaine d'accueil ([P2-4](protocoles/P2-4_semaine_accueil.md)).
