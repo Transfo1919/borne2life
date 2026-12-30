@@ -9,6 +9,7 @@ vidéo (extrait)  ──A1──>  .mp4 à 30 images/s
                  ──A2──>  pose humaine image par image   (PromptHMR)
                  ──A2.5─> même chose au format GVHMR, corps redressé
                  ──A3──>  mouvement du G1, .pkl          (GMR)
+                 ──────>  réparation d'un passage mal suivi (reparer_passage.py)
                  ──────>  correction des contacts, .json (corriger_contacts.py)
                  ──────>  le robot le joue par rt/arm_sdk (robot/etirement.py)
 ```
@@ -54,14 +55,34 @@ C'est un dictionnaire Python :
 
 Ici N = 689 images, soit 23 s.
 
-## 2. Correction des contacts
+## 2. Réparer un passage mal suivi
+
+Quand les bras se croisent devant le corps, ils se cachent l'un l'autre et PromptHMR peut perdre
+quel bras est lequel. Ici, de 7,0 à 8,4 s du .pkl, le bras droit partait sur le côté et se repliait,
+puis revenait d'un coup, alors que la personne l'amène simplement devant elle. On le voit sur la
+vidéo de contrôle de GMR, et dans les angles (roulis de l'épaule droite à -80°).
+
+```bash
+python reparer_passage.py etirement_epaule_g1_motion.pkl etirement_epaule_g1_motion_repare.pkl --de 7.0 --a 8.4 --bras droit
+```
+
+Le script garde la pose juste avant et juste après le passage, et calcule entre les deux une
+transition douce. Le bras gauche et le reste du mouvement ne changent pas.
+
+GVHMR (déjà installé pour GMR) a été essayé à la place de PromptHMR sur le même extrait : il ne
+confond pas les bras, mais il ne tend jamais le bras qui croise et le garde en biais vers le haut,
+on ne reconnaît plus le geste. PromptHMR, réparé sur ces 1,4 s, reste le meilleur. Si d'autres
+gestes avec les bras croisés posent problème, SAM 3D Body (Meta, 2026) permet d'indiquer à la main
+quel bras est lequel.
+
+## 3. Correction des contacts
 
 GMR recopie l'humain, et l'humain plaque un bras contre l'autre pour pousser. Joué tel quel sur
 le G1, les bras se rentrent dedans de 6 cm pendant presque tout l'étirement. Le script corrige
 chaque image :
 
 ```bash
-python corriger_contacts.py etirement_epaule_g1_motion.pkl ../robot/etirement_epaule.json
+python corriger_contacts.py etirement_epaule_g1_motion_repare.pkl ../robot/etirement_epaule.json
 ```
 
 - **Seuls les bras sont gardés.** La taille reste à sa position mesurée et les jambes ne servent
@@ -78,18 +99,18 @@ python corriger_contacts.py etirement_epaule_g1_motion.pkl ../robot/etirement_ep
   un point tous les 6 mm : l'enveloppe du torse remplit le creux des épaules et signalerait des
   contacts qui n'existent pas.
 
-Le calcul prend environ 40 minutes (une passe par marge essayée, ici de 3 à 7 cm). Il a besoin de mujoco et scipy, et utilise le modèle
+Le calcul prend environ 30 minutes (une passe par marge essayée, ici de 3 à 5 cm). Il a besoin de mujoco et scipy, et utilise le modèle
 `externe/unitree_rl_gym/.../g1_29dof`.
 
 Le .json contient `fps`, la liste des 14 articulations des bras (gauche puis droite) et une pose
 par image, en rad.
 
-## 3. Sur le robot
+## 4. Sur le robot
 
 `robot/etirement.py` lit le .json et joue le geste par `rt/arm_sdk` :
 
 1. Il rejoint le début du geste en 2,5 s.
-2. Il suit les images, interpolées à 50 Hz, au rythme de la vidéo. Les passages trop rapides (le bras qui se tend d'un coup, 320°/s dans la vidéo) sont joués au ralenti pour ne jamais dépasser 108°/s.
+2. Il suit les images, interpolées à 50 Hz, au rythme de la vidéo. Les passages trop rapides (les bras qui retombent à la fin, 160°/s dans la vidéo) sont joués au ralenti pour ne jamais dépasser 108°/s.
 3. Il revient au repos en 2,5 s, puis rend la main au contrôleur en 1 s.
 
 Si quelqu'un arrive, les bras redescendent en 1,5 s. `suiveur_robot.py` le lance tout seul après
@@ -108,10 +129,11 @@ Contrôles :
 ## Refaire avec une autre vidéo
 
 1. `./video_vers_pkl.sh <nom> <lien> <début> <fin>` sur le PC de calcul.
-2. Regarder la vidéo de contrôle de GMR.
-3. `python corriger_contacts.py <nom>_g1_motion.pkl ../robot/<nom>.json`.
-4. Changer `FICHIER` dans `robot/etirement.py`.
-5. Lancer les tests et la vidéo.
-6. Essai sur le jumeau, puis robot suspendu, avant tout essai en vrai.
+2. Regarder la vidéo de contrôle de GMR, image par image, à côté de la vidéo d'origine.
+3. Si un passage est faux : `python reparer_passage.py <nom>_g1_motion.pkl <nom>_repare.pkl --de .. --a .. --bras ..`.
+4. `python corriger_contacts.py <nom>_repare.pkl ../robot/<nom>.json`.
+5. Changer `FICHIER` dans `robot/etirement.py`.
+6. Lancer les tests et la vidéo.
+7. Essai sur le jumeau, puis robot suspendu, avant tout essai en vrai.
 
 Une vidéo filmée de face, une seule personne, des bras bien visibles donnent le meilleur résultat.

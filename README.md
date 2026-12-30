@@ -39,7 +39,7 @@ au quotidien, il doit devenir une partie de l'agent :
 | Étirement de l'épaule, après 5 minutes sans personne |
 |---|
 | ![Le G1 s'étire l'épaule](docs/medias/etirement.gif) |
-| Geste tiré d'une vraie vidéo d'étirement (PromptHMR puis GMR), corrigé pour que les bras ne se touchent jamais (2,8 cm au plus près). Bras seulement, par `rt/arm_sdk`. Toute la chaîne : [mouvement/](mouvement/README.md). [Vidéo](sim/videos/etirement.mp4) |
+| Geste tiré d'une vraie vidéo d'étirement (PromptHMR puis GMR), corrigé pour que les bras ne se touchent jamais (4 cm au plus près). Bras seulement, par `rt/arm_sdk`. Toute la chaîne : [mouvement/](mouvement/README.md). [Vidéo](sim/videos/etirement.mp4) |
 
 | Option gardée en réserve : seul le torse tourne |
 |---|
