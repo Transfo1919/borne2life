@@ -28,6 +28,8 @@ Options : --sans-harnais        démarre sans harnais (bouton « Enlever le harn
                                 POST /harnais?etat=enlever ; « Raccrocher » = remise à zéro avec harnais, en Damp)
           --penche 6 --a 20     bassin incliné de 6° à t = 20 s (pour déclencher les sécurités)
           --coupure garde|relache  ce que fait le contrôleur si rt/arm_sdk se tait
+          --accueil           le robot dans l'accueil de l'agence (accueil.py) : murs, limites couloir et
+                              escalier, caméra au plafond (GET /plafond), marqueur AprilTag sur la tête
 """
 import argparse
 import json
@@ -45,7 +47,8 @@ import torch
 
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from monde import SCENARIOS          # trajets de visiteurs (même fichier que les vidéos de simulation)
+from monde import SCENARIOS, trajet  # trajets de visiteurs (même fichier que les vidéos de simulation)
+import accueil
 import unitree_sdk2py.core.channel as canal
 from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
 from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowState_
@@ -100,7 +103,7 @@ KD = np.array([4] * 12 + [5] * 3 + [1.5] * 14, dtype=float)
 KD_DAMP = np.array([3] * 12 + [3] * 3 + [1] * 14, dtype=float)
 
 
-def construire():
+def construire(avec_accueil=False):
     spec = mujoco.MjSpec.from_file(MODELE)
     pos_bassin = list(spec.body('pelvis').pos)
     # tenue du bassin (remplace l'équilibre en mode debout) ; quaternion relatif nul = MuJoCo garde
@@ -126,6 +129,10 @@ def construire():
         b.add_geom(type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.12, 0, 0], pos=[0, 0, 1.55],
                    rgba=[0.96, 0.8, 0.68, 1], contype=0, conaffinity=0)
     spec.visual.global_.offwidth, spec.visual.global_.offheight = L, H
+    if avec_accueil:
+        accueil.ajouter(spec, mujoco)
+        spec.visual.global_.offwidth = max(L, accueil.CAMERA_TAILLE[0])
+        spec.visual.global_.offheight = max(H, accueil.CAMERA_TAILLE[1])
     m = spec.compile()
     m.opt.timestep = DT
     return m
@@ -144,7 +151,14 @@ def quat_lacet(q):
 class Jumeau:
     def __init__(self, a):
         self.a = a
-        self.m = construire()
+        self.m = construire(a.accueil)
+        self.scenarios = dict(SCENARIOS)
+        if a.accueil:
+            self.scenarios.update({n: (d, [trajet(p) for p in lst]) for n, (d, lst) in accueil.SCENARIOS_ACCUEIL.items()})
+        self.plafond = b''                    # dernière image de la caméra du plafond (jpeg)
+        self.plafond_coupe = False
+        self.derive = False                   # glissement lent vers l'escalier (bouton de test)
+        self.etat_barriere = None             # (heure, dict) envoyé par le suiveur
         self.id_corde = self.m.tendon('corde').id
         self.harnais = True
         self.mettre_harnais(not a.sans_harnais)
@@ -282,8 +296,8 @@ class Jumeau:
 
     # --- visiteurs et caméra simulée ---------------------------------------------------
     def lancer_scenario(self, nom):
-        if nom not in SCENARIOS:
-            return 1, f'scénario inconnu ({", ".join(SCENARIOS)})'
+        if nom not in self.scenarios:
+            return 1, f'scénario inconnu ({", ".join(self.scenarios)})'
         with self.verrou:
             self.scenario = (nom, self.t)
             self.journal = (self.journal + [f't={self.t:5.1f} s  scénario {nom}'])[-3:]
@@ -293,7 +307,7 @@ class Jumeau:
         pos = []
         if self.scenario:
             nom, t0 = self.scenario
-            duree, trajets = SCENARIOS[nom]
+            duree, trajets = self.scenarios[nom]
             if self.t - t0 > duree:
                 self.scenario = None
             else:
@@ -433,6 +447,10 @@ class Jumeau:
         cam = mujoco.MjvCamera()
         cam.lookat[:] = [0, 0, 0.85]; cam.distance = 3.0; cam.azimuth = 150; cam.elevation = -12
         self.cam = cam
+        rend_plafond = mujoco.Renderer(self.m, accueil.CAMERA_TAILLE[1], accueil.CAMERA_TAILLE[0]) if self.a.accueil else None
+        plafond_toutes = int(round(1 / (accueil.CAMERA_HZ * DT)))
+        opt_plafond = mujoco.MjvOption()
+        opt_plafond.flags[mujoco.mjtVisFlag.mjVIS_TENDON] = 0      # pas de corde de harnais sur le vrai robot
         t0, k = time.time(), 0
         while True:
             self.t = k * DT
@@ -441,10 +459,20 @@ class Jumeau:
                     self.marcher()
                 if k % DECIMATION == 0:
                     self.placer_visiteurs()
+                if self.derive and not self.pas and self.fsm in DEBOUT and hasattr(self, 'tenue_p') \
+                        and self.tenue_p[0] < accueil.X_ESCALIER - 0.25:
+                    self.tenue_p[0] += 0.05 * DT; self.releve_p[0] += 0.05 * DT   # glisse à 5 cm/s
                 poids, age, lacet_cons = self.couples()
                 mujoco.mj_step(self.m, self.d)
             if k % ETAT_TOUTES == 0:
                 self.publier(pub, k)
+            if rend_plafond is not None and k % plafond_toutes == 0:
+                with self.verrou:
+                    rend_plafond.update_scene(self.d, 'plafond', opt_plafond)
+                    im_plafond = rend_plafond.render()
+                self.plafond_rgb = im_plafond
+                self.plafond = b'' if self.plafond_coupe else cv2.imencode(
+                    '.jpg', cv2.cvtColor(im_plafond, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
             if k % IMAGE_TOUTES == 0:
                 self.image = self.dessiner(rend, cam, opt, poids, age, lacet_cons)
             k += 1
@@ -454,10 +482,16 @@ class Jumeau:
 
     def dessiner(self, rend, cam, opt, poids, age, lacet_cons):
         # avec des visiteurs : vue de derrière et au-dessus du robot, vers l'entrée (+x)
-        cam.lookat[:2] = self.d.body('pelvis').xpos[:2] + ([1.3, 0] if self.scenario else [0, 0])
-        cam.distance, cam.azimuth, cam.elevation = (6.0, -25, -35) if self.scenario else (3.0, 150, -12)
+        if self.a.accueil:      # vue de haut de tout l'accueil, depuis l'escalier (le bureau est derrière le robot)
+            cam.lookat[:] = [0.2, -1.1, 0.0]
+            cam.distance, cam.azimuth, cam.elevation = 8.0, 195, -62
+        else:
+            cam.lookat[:2] = self.d.body('pelvis').xpos[:2] + ([1.3, 0] if self.scenario else [0, 0])
+            cam.distance, cam.azimuth, cam.elevation = (6.0, -25, -35) if self.scenario else (3.0, 150, -12)
         rend.update_scene(self.d, cam, opt)
         im = cv2.cvtColor(rend.render(), cv2.COLOR_RGB2BGR)
+        if self.a.accueil:
+            self.incruster(im)
         lacet = math.degrees(self.d.qpos[self.qadr[12]])
         w, x, y, z = self.d.qpos[3:7]
         roulis = math.degrees(math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)))
@@ -476,7 +510,9 @@ class Jumeau:
             (f'taille (lacet) : mesure {lacet:+6.1f} deg' + (f'   consigne {math.degrees(lacet_cons):+6.1f} deg' if lacet_cons is not None else '')
              + f'   bassin roulis {roulis:+5.1f} deg', None),
         ]
-        cv2.rectangle(im, (0, 0), (L, 164), (22, 14, 10), -1)
+        if self.a.accueil:
+            lignes.append(self.ligne_barriere())
+        cv2.rectangle(im, (0, 0), (L if not self.a.accueil else L - 330, 26 + 26 * len(lignes) - 10), (22, 14, 10), -1)
         for i, (ligne, coul) in enumerate(lignes):
             if i == 0 and (self.fsm in (0, 1) or sol):
                 coul = (60, 90, 240)
@@ -487,6 +523,40 @@ class Jumeau:
                         0.5, (200, 200, 200), 1, cv2.LINE_AA)
         ok, jpg = cv2.imencode('.jpg', im, [cv2.IMWRITE_JPEG_QUALITY, 80])
         return jpg.tobytes()
+
+    def ligne_barriere(self):
+        e = self.etat_barriere
+        if e is None or time.time() - e[0] > 2:
+            return ('barrière : pas de suiveur connecté', (150, 150, 150))
+        d = e[1]
+        if d['bouge_permis']:
+            return (f'barrière : OK, {d["raison"]}', (120, 220, 120))
+        return (f'barrière : FIGÉ, {d["raison"]}', (70, 70, 255))
+
+    def incruster(self, im):
+        """Image de la caméra du plafond en haut à droite, avec la position lue par la barrière."""
+        lw, lh = 320, 240
+        if self.plafond_coupe or not hasattr(self, 'plafond_rgb'):
+            petit = np.zeros((lh, lw, 3), np.uint8)
+            cv2.putText(petit, 'CAMERA COUPEE', (70, 125), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (80, 80, 255), 2, cv2.LINE_AA)
+        else:
+            petit = cv2.resize(cv2.cvtColor(self.plafond_rgb, cv2.COLOR_RGB2BGR), (lw, lh), interpolation=cv2.INTER_AREA)
+            e = self.etat_barriere
+            if e and time.time() - e[0] < 2 and e[1].get('position'):
+                x, y = e[1]['position']
+                (u, v), = accueil.projeter([(x, y, accueil.HAUTEUR_MARQUEUR)])
+                sx, sy = lw / accueil.CAMERA_TAILLE[0], lh / accueil.CAMERA_TAILLE[1]
+                coul = (80, 220, 80) if e[1]['bouge_permis'] else (60, 60, 255)
+                cv2.circle(petit, (int(u * sx), int(v * sy)), 9, coul, 2, cv2.LINE_AA)
+        cv2.rectangle(petit, (0, 0), (lw - 1, lh - 1), (200, 200, 200), 1)
+        cv2.putText(petit, 'camera du plafond', (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+        im[8:8 + lh, L - lw - 8:L - 8] = petit
+
+    def verite(self):
+        with self.verrou:
+            p = self.d.body('pelvis').xpos
+            return {'x': float(p[0]), 'y': float(p[1]), 'cap': quat_lacet(self.d.qpos[3:7]), 'fsm': self.fsm,
+                    'distances': accueil.distances_limites((float(p[0]), float(p[1])))}
 
     def remettre(self):
         """Comme quand on raccroche le robot au harnais : retour à l'état d'allumage."""
@@ -514,11 +584,17 @@ button:hover{background:#25384a}#rep{min-height:20px;color:#fc6}</style></head>
 <div>Visiteurs :
 <button onclick="v('passe_devant')">Un homme passe devant</button><button onclick="v('sur_le_cote')">Arrive sur le côté</button>
 <button onclick="v('passe_et_part')">Passe et part</button><button onclick="v('deux_visiteurs')">Deux visiteurs</button></div>
+<div id="accueil">Accueil (--accueil) :
+<button onclick="v('vers_bureaux')">Passe vers les bureaux</button><button onclick="v('vers_escalier')">Descend l'escalier</button>
+<button onclick="v('colle_au_robot')">Vient tout contre le robot</button>
+<button onclick="p('/derive?etat=oui')">Le robot glisse vers l'escalier</button><button onclick="p('/derive?etat=non')">Arrêter le glissement</button>
+<button onclick="p('/plafond?etat=couper')">Couper la caméra du plafond</button><button onclick="p('/plafond?etat=remettre')">Remettre la caméra</button></div>
 <div id="rep"></div>
 <p>Jumeau numérique du G1 : simulation MuJoCo, mêmes modes que le robot. En mode debout le bassin est tenu : l'équilibre n'est pas simulé.</p>
 <script>function h(e){fetch('/harnais?etat='+e,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
 function v(s){fetch('/visiteur?scenario='+s,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
-function m(i){fetch('/mode?id='+i,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}</script>
+function m(i){fetch('/mode?id='+i,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
+function p(u){fetch(u,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}</script>
 </body></html>""".encode('utf-8')
 
 
@@ -543,6 +619,16 @@ def serveur(j, port):
                 self.texte(200, msg if code == 0 else 'refusé : ' + msg)
             elif u.path == '/remettre':
                 j.remettre(); self.texte(200, 'raccroché au harnais, mode Damp')
+            elif u.path == '/derive':
+                j.derive = parse_qs(u.query).get('etat') == ['oui']
+                self.texte(200, 'le robot glisse vers l\'escalier (5 cm/s)' if j.derive else 'glissement arrêté')
+            elif u.path == '/plafond':
+                j.plafond_coupe = parse_qs(u.query).get('etat') == ['couper']
+                self.texte(200, 'caméra du plafond coupée' if j.plafond_coupe else 'caméra du plafond remise')
+            elif u.path == '/barriere':
+                n = int(self.headers.get('Content-Length', 0))
+                j.etat_barriere = (time.time(), json.loads(self.rfile.read(n)))
+                self.texte(200, 'ok')
             else:
                 self.send_error(404)
 
@@ -550,6 +636,15 @@ def serveur(j, port):
             if self.path == '/':
                 self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.end_headers()
                 self.wfile.write(PAGE); return
+            if self.path == '/plafond':
+                im = j.plafond
+                if not im:
+                    self.send_error(503); return
+                self.send_response(200); self.send_header('Content-Type', 'image/jpeg'); self.end_headers()
+                self.wfile.write(im); return
+            if self.path == '/etat':
+                self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
+                self.wfile.write(json.dumps(j.verite()).encode()); return
             if self.path == '/camera':
                 self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
                 self.wfile.write(json.dumps(j.camera()).encode()); return
@@ -576,6 +671,7 @@ if __name__ == '__main__':
     p.add_argument('--sans-harnais', action='store_true', help='robot non suspendu : en Damp il tombe par terre')
     p.add_argument('--penche', type=float, default=0.0, help='degrés de roulis imposés au bassin')
     p.add_argument('--a', type=float, default=20.0, help='à partir de t (s)')
+    p.add_argument('--accueil', action='store_true', help="le robot dans l'accueil de l'agence (accueil.py)")
     p.add_argument('--coupure', choices=['garde', 'relache'], default='relache',
                    help="si rt/arm_sdk se tait : garder la dernière consigne, ou revenir d'un coup au contrôleur")
     a = p.parse_args()

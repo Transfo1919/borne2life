@@ -114,3 +114,41 @@ MUJOCO_GL=egl python jumeau.py            # flux en direct sur http://<pc>:8765/
 python ../robot/essai_taille.py --jumeau --angle 20 --vitesse 0.2
 ```
 Options : `--penche 6 --a 20` (bassin incliné pour déclencher l'arrêt), `--coupure garde|relache`.
+
+## Barrière invisible dans l'accueil (accueil.py, barriere.py)
+
+Le robot ne doit jamais s'approcher du couloir des bureaux ni de l'escalier. Une caméra au plafond
+lit un marqueur AprilTag (12 cm) collé sur le dessus de la tête : les passants n'en portent pas,
+ils ne sont jamais pris pour le robot. Si le robot entre dans la marge de 50 cm, s'il n'est plus
+vu, ou si la caméra se tait plus de 0,5 s, il est figé (vitesse 0, il reste debout, jamais Damp).
+Il repart au-delà de 60 cm.
+
+Pièce construite d'après le plan dessiné à la main (docs/schemas/plan_accueil.png), dimensions
+estimées : environ 4 × 4,5 m, plafond 2,5 m. Caméra à 2,48 m, objectif grand angle (100° en vertical).
+
+    MUJOCO_GL=egl python jumeau.py --accueil               # flux sur http://<pc>:8765/
+    python suiveur_jumeau.py --barriere                    # suivi des visages + barrière
+    python essai_barriere_jumeau.py --vers escalier        # le robot marche vers une limite
+    python -m pytest test_barriere.py                      # 26 tests avec test_pivot.py
+
+Boutons de la page : passants (bureaux, escalier, tout contre le robot), glissement lent du robot
+vers l'escalier, couper ou remettre la caméra du plafond.
+
+Résultats dans le jumeau (robot qui marche exprès à 0,3 m/s vers la limite) :
+
+| vers     | figé à (lu par la caméra) | arrêt réel à | écart caméra moyen |
+|----------|---------------------------|--------------|--------------------|
+| escalier | 0,46 m                    | 0,32 m       | 6 cm               |
+| couloir  | 0,43 m                    | 0,28 m       | 8 cm               |
+
+Le robot glisse encore 15 à 20 cm après le gel (retard de l'image à 5 images/s et freinage).
+Pendant l'accueil il ne marche pas, il pivote : la marge de 50 cm laisse donc de la place.
+
+Ce que les essais ont appris :
+- Une caméra placée trop près du bureau perdait le marqueur juste après la marge du couloir :
+  elle doit voir au moins 50 cm au-delà de chaque limite.
+- Un marqueur absent de la dernière image fige tout de suite : on ne se fie jamais à une ancienne
+  position, c'est justement près des limites que le marqueur risque de sortir de l'image.
+
+Reste à faire sur place : mesurer la pièce, poser la caméra, calibrer avec le marqueur posé à
+hauteur de tête sur 4 marques au sol, et cadrer l'image pour qu'elle ne voie pas le bureau.

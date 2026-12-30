@@ -9,25 +9,71 @@ Uniquement sur le jumeau (domaine DDS 1, interface lo). Robot du jumeau en mode 
   ~/miniconda3/envs/jumeau/bin/python suiveur_jumeau.py
 puis, sur la page du flux : « Un homme passe devant » (ou POST /visiteur?scenario=passe_devant).
 Ctrl+C : consigne ramenée à 0.
+
+  --barriere : jumeau lancé avec --accueil. La caméra du plafond (GET /plafond, 5 images/s) est lue par
+  barriere.py : si le marqueur du robot approche d'une limite, si on ne le voit plus, ou si la caméra
+  se tait, plus aucune rotation (consigne 0 tout de suite) jusqu'à ce que tout redevienne normal.
 """
+import argparse
 import json
 import math
 import os
 import signal
 import sys
+import threading
 import time
 import urllib.request
+
+import cv2
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pivot import Pivot, Visiteur, ramener
 
 URL = 'http://127.0.0.1:8765/camera'
+URL_PLAFOND = 'http://127.0.0.1:8765/plafond'
+URL_BARRIERE = 'http://127.0.0.1:8765/barriere'
 DT = 0.05
 RAMPE = 1.0
 DUREE_CONSIGNE = 0.5
 
 
+class Garde(threading.Thread):
+    """Lit la caméra du plafond en continu et tient à jour l'état de la barrière."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        from barriere import Barriere
+        self.b = Barriere()
+        self.etat = self.b.dernier
+        self.verrou = threading.Lock()
+
+    def run(self):
+        while True:
+            t0 = time.time()
+            try:
+                jpg = urllib.request.urlopen(URL_PLAFOND, timeout=0.5).read()
+                e = self.b.image(cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_GRAYSCALE))
+            except Exception:
+                e = self.b.etat()                 # pas d'image : au bout de 1 s, figé
+            with self.verrou:
+                self.etat = e
+            try:
+                corps = json.dumps({'bouge_permis': e.bouge_permis, 'raison': e.raison, 'position': e.position}).encode()
+                urllib.request.urlopen(urllib.request.Request(URL_BARRIERE, data=corps, method='POST'), timeout=0.3)
+            except Exception:
+                pass
+            time.sleep(max(0.0, 0.2 - (time.time() - t0)))
+
+    def permis(self):
+        with self.verrou:
+            return self.etat
+
+
 def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument('--barriere', action='store_true', help='barrière invisible par la caméra du plafond')
+    a = a.parse_args()
     import unitree_sdk2py.core.channel as canal
     from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
     from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowState_
@@ -49,6 +95,9 @@ def main():
     stop = {'v': False}
     signal.signal(signal.SIGINT, lambda *_: stop.__setitem__('v', True))
     piv, v, etat_avant = Pivot(), 0.0, None
+    garde = None
+    if a.barriere:
+        garde = Garde(); garde.start()
     time.sleep(0.5)
     lacet0 = etat_bas['m'].imu_state.rpy[2] if 'm' in etat_bas else None   # départ = face à l'entrée
     print('suiveur prêt : lancer un visiteur depuis la page du flux. Ctrl+C pour arrêter.', flush=True)
@@ -61,6 +110,10 @@ def main():
         lacet = None if lacet0 is None or m is None else ramener(m.imu_state.rpy[2] - lacet0)
         voulue, etat = piv.pas(vus, lacet=lacet, dt=DT)
         v += max(-RAMPE * DT, min(RAMPE * DT, voulue - v))
+        if garde is not None:
+            g = garde.permis()
+            if not g.bouge_permis:
+                v, etat = 0.0, f'FIGÉ : {g.raison}'      # pas de rampe : la consigne tombe à 0 tout de suite
         loco._Call(7105, json.dumps({'velocity': [0.0, 0.0, v], 'duration': DUREE_CONSIGNE}))
         if etat != etat_avant:
             cible = min(vus, key=lambda x: x.distance) if vus else None
