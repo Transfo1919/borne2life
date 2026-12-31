@@ -13,8 +13,11 @@ Ctrl+C : consigne ramenée à 0.
   --barriere : jumeau lancé avec --accueil. La caméra du plafond (GET /plafond, 5 images/s) est lue par
   barriere.py : si le marqueur du robot approche d'une limite, si on ne le voit plus, ou si la caméra
   se tait, plus aucune rotation (consigne 0 tout de suite) jusqu'à ce que tout redevienne normal.
+  Avec la barrière, le robot revient aussi à son poste s'il a dérivé de plus de 35 cm (poste.py) ;
+  même figé près d'une limite, il a le droit de faire ce pas de retour, qui l'en éloigne.
 """
 import argparse
+import re
 import json
 import math
 import os
@@ -70,6 +73,11 @@ class Garde(threading.Thread):
             return self.etat
 
 
+def sans_distance(etat):
+    """Pour le journal : '... (0.42 m)' ne compte pas comme un changement d'état."""
+    return re.sub(r' [(][0-9.]+ m[)]', '', etat)
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--barriere', action='store_true', help='barrière invisible par la caméra du plafond')
@@ -95,9 +103,12 @@ def main():
     stop = {'v': False}
     signal.signal(signal.SIGINT, lambda *_: stop.__setitem__('v', True))
     piv, v, etat_avant = Pivot(), 0.0, None
-    garde = None
+    garde, poste = None, None
     if a.barriere:
-        garde = Garde(); garde.start()
+        import accueil
+        from poste import Poste, eloigne_des_limites
+        garde, poste = Garde(), Poste(*accueil.POSTE)
+        garde.start()
     time.sleep(0.5)
     lacet0 = etat_bas['m'].imu_state.rpy[2] if 'm' in etat_bas else None   # départ = face à l'entrée
     print('suiveur prêt : lancer un visiteur depuis la page du flux. Ctrl+C pour arrêter.', flush=True)
@@ -108,16 +119,26 @@ def main():
             vus = []                           # caméra muette = personne : on ne tourne pas
         m = etat_bas.get('m')
         lacet = None if lacet0 is None or m is None else ramener(m.imu_state.rpy[2] - lacet0)
+        if garde is not None and garde.permis().cap is not None:
+            lacet = garde.permis().cap       # cap vrai lu au plafond (0 = face à l'entrée), ne dérive pas
         voulue, etat = piv.pas(vus, lacet=lacet, dt=DT)
         v += max(-RAMPE * DT, min(RAMPE * DT, voulue - v))
+        vx = vy = 0.0
         if garde is not None:
             g = garde.permis()
+            vx, vy, retour = poste.pas(g.position, g.cap)
+            if retour and g.bouge_permis:
+                etat = f'{etat}, {retour}'
             if not g.bouge_permis:
                 v, etat = 0.0, f'FIGÉ : {g.raison}'      # pas de rampe : la consigne tombe à 0 tout de suite
-        loco._Call(7105, json.dumps({'velocity': [0.0, 0.0, v], 'duration': DUREE_CONSIGNE}))
-        if etat != etat_avant:
+                if retour and eloigne_des_limites(g.position, g.cap, vx, vy):
+                    etat = f'{etat}, mais {retour}'
+                else:
+                    vx = vy = 0.0
+        loco._Call(7105, json.dumps({'velocity': [vx, vy, v], 'duration': DUREE_CONSIGNE}))
+        if sans_distance(etat) != sans_distance(etat_avant or ''):
             cible = min(vus, key=lambda x: x.distance) if vus else None
-            print(f'{time.strftime("%H:%M:%S")}  {etat}' + (f'  (visage à {math.degrees(cible.angle):+.0f}°)' if cible else ''), flush=True)
+            print(f'{time.strftime("%H:%M:%S")}  {sans_distance(etat)}' + (f'  (visage à {math.degrees(cible.angle):+.0f}°)' if cible else ''), flush=True)
             etat_avant = etat
         time.sleep(DT)
     while abs(v) > 1e-6:

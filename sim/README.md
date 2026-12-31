@@ -156,3 +156,20 @@ Ce que les essais ont appris :
 
 Reste à faire sur place : mesurer la pièce, poser la caméra, calibrer avec le marqueur posé à
 hauteur de tête sur 4 marques au sol, et cadrer l'image pour qu'elle ne voie pas le bureau.
+
+### Retour au poste (poste.py)
+
+À force de pivoter, la marche du G1 dérive, surtout vers l'arrière. Avec la position lue au plafond,
+le suiveur (`--barriere`) ramène le robot : au-delà de 35 cm de son poste (`accueil.POSTE`) il y
+revient en marchant à 0,25 m/s sans changer d'orientation, et s'arrête à moins de 12 cm. Figé près
+d'une limite, il garde le droit de faire ce pas de retour, qui l'en éloigne. Le « face à l'entrée »
+utilise aussi le cap lu au plafond, qui ne dérive pas (avant : lacet mesuré depuis le lancement).
+
+Essai dans le jumeau : écarté à 1,42 m de son poste, il revient à 5 cm en 20 s, face à l'entrée (-4°).
+Limite : s'il sort du champ de la caméra, il est figé et ne peut plus revenir. La caméra doit donc
+voir au moins 1 m autour du poste (dans le jumeau, seulement 0,53 m côté porte).
+
+### Vue libre
+
+Sur la page : glisser sur l'image pour tourner, molette pour zoomer, Maj + glisser (ou clic droit)
+pour se déplacer. Boutons « Vue automatique » et « Ce que voit le robot ».

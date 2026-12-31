@@ -159,6 +159,7 @@ class Jumeau:
         self.plafond_coupe = False
         self.derive = False                   # glissement lent vers l'escalier (bouton de test)
         self.etat_barriere = None             # (heure, dict) envoyé par le suiveur
+        self.vue = None                       # vue choisie à la souris sur la page ; None = vue automatique
         self.id_corde = self.m.tendon('corde').id
         self.harnais = True
         self.mettre_harnais(not a.sans_harnais)
@@ -491,7 +492,10 @@ class Jumeau:
 
     def dessiner(self, rend, cam, opt, poids, age, lacet_cons):
         # avec des visiteurs : vue de derrière et au-dessus du robot, vers l'entrée (+x)
-        if self.a.accueil:      # vue de haut de tout l'accueil, depuis l'escalier (le bureau est derrière le robot)
+        if self.vue is not None:
+            cam.lookat[:] = self.vue['centre']
+            cam.distance, cam.azimuth, cam.elevation = self.vue['distance'], self.vue['azimut'], self.vue['elevation']
+        elif self.a.accueil:      # vue de haut de tout l'accueil, depuis l'escalier (le bureau est derrière le robot)
             cam.lookat[:] = [0.2, -1.1, 0.0]
             cam.distance, cam.azimuth, cam.elevation = 8.0, 195, -62
         else:
@@ -532,6 +536,32 @@ class Jumeau:
                         0.5, (200, 200, 200), 1, cv2.LINE_AA)
         ok, jpg = cv2.imencode('.jpg', im, [cv2.IMWRITE_JPEG_QUALITY, 80])
         return jpg.tobytes()
+
+    def bouger_vue(self, q):
+        """Souris sur la page : tourner (az, el en degrés), zoom (facteur), glisser (px, py en pixels)."""
+        f = lambda k: float(q.get(k, ['0'])[0])
+        if 'auto' in q:
+            self.vue = None
+            return 'vue automatique'
+        if self.vue is None:          # on part de la vue affichée
+            c = self.cam
+            self.vue = {'centre': list(c.lookat), 'distance': c.distance, 'azimut': c.azimuth, 'elevation': c.elevation}
+        v = self.vue
+        if 'robot' in q:              # à hauteur de sa tête, juste devant, dans la direction où il regarde
+            p, cap = self.d.body('pelvis').xpos, quat_lacet(self.d.qpos[3:7])
+            v.update(centre=[p[0] + 1.5 * math.cos(cap), p[1] + 1.5 * math.sin(cap), 1.2], distance=1.35,
+                     azimut=math.degrees(cap), elevation=-5)
+            return 'ce que voit le robot'
+        v['azimut'] -= f('az')
+        v['elevation'] = max(-89.0, min(-2.0, v['elevation'] - f('el')))
+        if 'zoom' in q:
+            v['distance'] = max(0.6, min(25.0, v['distance'] * f('zoom')))
+        a = math.radians(v['azimut'])
+        k = v['distance'] * 0.0015
+        dx, dy = f('px'), f('py')     # droite et haut de l'image -> déplacement au sol
+        v['centre'][0] += k * (-dx * math.sin(a) + dy * math.cos(a))
+        v['centre'][1] += k * (dx * math.cos(a) + dy * math.sin(a))
+        return 'vue libre'
 
     def ligne_barriere(self):
         e = self.etat_barriere
@@ -583,7 +613,9 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Jumeau G1</tit
 img{max-width:100%;margin-top:12px;border-radius:6px}p{color:#9aa;font-size:14px}
 button{font-size:15px;margin:6px 4px;padding:8px 14px;border-radius:6px;border:1px solid #456;background:#1b2733;color:#dde;cursor:pointer}
 button:hover{background:#25384a}#rep{min-height:20px;color:#fc6}</style></head>
-<body><img src="/flux">
+<body><img id="flux" src="/flux" draggable="false" style="cursor:grab">
+<div>Vue (souris sur l'image : glisser = tourner, molette = zoom, Maj + glisser ou clic droit = se déplacer) :
+<button onclick="vue('auto=1')">Vue automatique</button><button onclick="vue('robot=1')">Ce que voit le robot</button></div>
 <div>Télécommande :
 <button onclick="m(1)">Damp (1)</button><button onclick="m(4)">Locked Standing (4)</button>
 <button onclick="m(500)">Start (500)</button><button onclick="m(0)">Couple nul (0)</button>
@@ -605,7 +637,15 @@ button:hover{background:#25384a}#rep{min-height:20px;color:#fc6}</style></head>
 <script>function h(e){fetch('/harnais?etat='+e,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
 function v(s){fetch('/visiteur?scenario='+s,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
 function m(i){fetch('/mode?id='+i,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
-function p(u){fetch(u,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}</script>
+function p(u){fetch(u,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
+function vue(q){fetch('/vue?'+q,{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)}
+const im=document.getElementById('flux');let glisse=null,cumul={x:0,y:0},depl=false;
+im.addEventListener('contextmenu',e=>e.preventDefault());
+im.addEventListener('mousedown',e=>{glisse={x:e.clientX,y:e.clientY};depl=e.shiftKey||e.button==2;im.style.cursor='grabbing'});
+window.addEventListener('mouseup',()=>{glisse=null;im.style.cursor='grab'});
+window.addEventListener('mousemove',e=>{if(!glisse)return;cumul.x+=e.clientX-glisse.x;cumul.y+=e.clientY-glisse.y;glisse={x:e.clientX,y:e.clientY}});
+setInterval(()=>{if(!cumul.x&&!cumul.y)return;const q=depl?`px=${cumul.x}&py=${cumul.y}`:`az=${cumul.x*0.4}&el=${cumul.y*0.3}`;cumul={x:0,y:0};vue(q)},80);
+im.addEventListener('wheel',e=>{e.preventDefault();vue('zoom='+(e.deltaY>0?1.12:0.89))},{passive:false});</script>
 </body></html>""".encode('utf-8')
 
 
@@ -630,6 +670,10 @@ def serveur(j, port):
                 self.texte(200, msg if code == 0 else 'refusé : ' + msg)
             elif u.path == '/remettre':
                 j.remettre(); self.texte(200, 'raccroché au harnais, mode Damp')
+            elif u.path == '/vue':
+                with j.verrou:
+                    r = j.bouger_vue(parse_qs(u.query, keep_blank_values=True))
+                self.texte(200, r)
             elif u.path == '/derive':
                 j.derive = parse_qs(u.query).get('etat') == ['oui']
                 self.texte(200, 'le robot glisse vers l\'escalier (5 cm/s)' if j.derive else 'glissement arrêté')

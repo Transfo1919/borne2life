@@ -33,6 +33,7 @@ LIMITES = [
     ('couloir', (X_COULOIR, Y_GAUCHE), (X_ESCALIER, Y_GAUCHE)),
     ('escalier', (X_ESCALIER, Y_GAUCHE), (X_ESCALIER, Y_DROITE)),
 ]
+POSTE = (0.0, 0.0)              # où le robot est posé pour l'accueil (il y revient s'il dérive)
 MARGE = 0.5                     # m : le robot se fige si le marqueur passe à moins de MARGE d'une limite
 REPRISE = 0.6                   # m : il ne repart qu'au-delà (évite le clignotement)
 
