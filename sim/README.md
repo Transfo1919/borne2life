@@ -133,7 +133,9 @@ estimées : environ 4 × 4,5 m, plafond 2,5 m. Caméra à 2,48 m, objectif grand
 
 Avec --accueil, le volet des visiteurs change : ils entrent par la porte ou montent l'escalier
 (vient au guichet, passe vers les bureaux, descend l'escalier, monte et sort, deux visiteurs, vient
-tout contre le robot), sans traverser les murs ni le bureau. Essais de la barrière : glissement lent du robot
+tout contre le robot), sans traverser les murs ni le bureau. Les personnages (humain.py) ont bras,
+jambes et visage, regardent là où ils vont, balancent bras et jambes en marchant et se tournent vers le
+robot une fois arrêtés ; la personne de l'accueil est assise. Essais de la barrière : glissement lent du robot
 vers l'escalier, couper ou remettre la caméra du plafond.
 
 Résultats dans le jumeau (robot qui marche exprès à 0,3 m/s vers la limite) :

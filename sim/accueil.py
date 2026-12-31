@@ -142,10 +142,9 @@ def ajouter(spec, mujoco):
     boite('bureau_accueil', x0, x1, y0, y1, 0, 1.05, bois)
     # personne de l'accueil (assise derrière le bureau, sans contact)
     xa, ya = plan(335, 45)
-    wb.add_geom(name='accueil_corps', type=G.mjGEOM_CAPSULE, size=[0.18, 0.35, 0], pos=[xa, ya, 0.75],
-                rgba=[0.3, 0.45, 0.6, 1], contype=0, conaffinity=0)
-    wb.add_geom(name='accueil_tete', type=G.mjGEOM_SPHERE, size=[0.11, 0, 0], pos=[xa, ya, 1.3],
-                rgba=[0.96, 0.8, 0.68, 1], contype=0, conaffinity=0)
+    from humain import personne_assise
+    personne_assise(spec, mujoco, 'personne_accueil', xa, ya, 0.0,
+                    haut=[0.92, 0.92, 0.95, 1], bas=[0.12, 0.14, 0.2, 1], cheveux=[0.35, 0.2, 0.1, 1])
     # limites (rouge) et marge (orange), peintes au sol
     for nom, a, b in LIMITES:
         boite(f'limite_{nom}', min(a[0], b[0]) - 0.025, max(a[0], b[0]) + 0.025,

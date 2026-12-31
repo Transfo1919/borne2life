@@ -47,6 +47,7 @@ import torch
 
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from humain import Visiteur
 from monde import SCENARIOS, trajet  # trajets de visiteurs (même fichier que les vidéos de simulation)
 import accueil
 import unitree_sdk2py.core.channel as canal
@@ -80,6 +81,9 @@ RAMPE_MARCHE = 1.0         # rad/s² et m/s² : la consigne monte et descend pro
 VITESSE_MAX = (0.6, 0.3, 1.0)   # bornes vx, vy, vyaw appliquées par le jumeau (hypothèse)
 CHAMP_CAMERA = math.radians(80)   # caméra du nez, tourne avec le torse
 N_VISITEURS = 2
+TENUES = [([0.85, 0.45, 0.15, 1], [0.18, 0.22, 0.35, 1], [0.2, 0.13, 0.08, 1]),     # pull orange, jean
+          ([0.45, 0.3, 0.7, 1], [0.25, 0.25, 0.27, 1], [0.08, 0.07, 0.07, 1])]      # veste violette, pantalon gris
+VISITEURS = []                # remplie par construire()
 
 NOMS = ['left_hip_pitch', 'left_hip_roll', 'left_hip_yaw', 'left_knee', 'left_ankle_pitch', 'left_ankle_roll',
         'right_hip_pitch', 'right_hip_roll', 'right_hip_yaw', 'right_knee', 'right_ankle_pitch', 'right_ankle_roll',
@@ -121,13 +125,9 @@ def construire(avec_accueil=False):
     corde = spec.add_tendon(name='corde', limited=mujoco.mjtLimited.mjLIMITED_TRUE,
                             range=[0, 0.6 + MOU], width=0.006, rgba=[0.95, 0.6, 0.1, 1])
     corde.wrap_site('harnais_haut'); corde.wrap_site('harnais_bas')
-    for i in range(N_VISITEURS):      # visiteurs : silhouettes sans contact, déplacées par scénario
-        b = spec.worldbody.add_body(name=f'visiteur{i}', mocap=True, pos=[0, 0, -10])
-        coul = [0.95, 0.55, 0.15, 1] if i == 0 else [0.55, 0.35, 0.9, 1]
-        b.add_geom(type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.17, 0.55, 0], pos=[0, 0, 0.75], rgba=coul,
-                   contype=0, conaffinity=0)
-        b.add_geom(type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.12, 0, 0], pos=[0, 0, 1.55],
-                   rgba=[0.96, 0.8, 0.68, 1], contype=0, conaffinity=0)
+    VISITEURS.clear()                 # visiteurs : personnages sans contact, déplacés par scénario (humain.py)
+    for i, (haut, bas, cheveux) in enumerate(TENUES[:N_VISITEURS]):
+        VISITEURS.append(Visiteur(spec, mujoco, f'visiteur{i}', haut, bas, cheveux))
     spec.visual.global_.offwidth, spec.visual.global_.offheight = L, H
     if avec_accueil:
         accueil.ajouter(spec, mujoco)
@@ -190,6 +190,10 @@ class Jumeau:
         self.releve_duree = RELEVE
         self.scenario = None                  # (nom, t de départ)
         self.id_visiteurs = [self.m.body(f'visiteur{i}').mocapid[0] for i in range(N_VISITEURS)]
+        self.visiteurs = list(VISITEURS)
+        for v in self.visiteurs:
+            v.lier(self.m)
+        self.t_visiteurs = 0.0
         self.passer_en(1, 'démarrage')        # comme le robot à l'allumage
 
     # --- harnais --------------------------------------------------------------------
@@ -312,9 +316,14 @@ class Jumeau:
                 self.scenario = None
             else:
                 pos = [f(self.t - t0) for f in trajets]
-        for i, mid in enumerate(self.id_visiteurs):
+        dt, self.t_visiteurs = self.t - self.t_visiteurs, self.t
+        robot = self.d.body('pelvis').xpos[:2]
+        for i, v in enumerate(self.visiteurs):
             p = pos[i] if i < len(pos) else None
-            self.d.mocap_pos[mid] = [p[0], p[1], 0] if p else [0, 0, -10]
+            if p:
+                v.poser(self.d, p[0], p[1], dt, regard=robot)
+            else:
+                v.cacher(self.d)
 
     def camera(self):
         """Ce que verrait la caméra du nez : angle (rad, + à gauche) et distance de chaque visage,
