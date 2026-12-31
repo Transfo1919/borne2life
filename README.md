@@ -29,6 +29,47 @@ au quotidien, il doit devenir une partie de l'agent :
 
 *Le G1, suspendu au harnais, se tourne vers la personne qu'il voit (essai du 18 décembre 2026). Cliquer sur l'image pour voir la vidéo.*
 
+## Dans l'accueil : barrière invisible et retour au poste (jumeau)
+
+[![Un visiteur passe vers les bureaux, le robot le suit puis revient face à l'entrée](https://img.youtube.com/vi/eNmPpqsmYBk/hqdefault.jpg)](https://youtu.be/eNmPpqsmYBk)
+
+*Jumeau numérique dans l'accueil de l'agence (31 décembre 2026) : un visiteur entre, passe devant le robot
+et part vers les bureaux. Le robot le suit du regard jusqu'à -81°, puis revient face à l'entrée. En haut à
+droite, l'image de la caméra du plafond : le rond vert est la position du robot lue sur son marqueur.
+Cliquer sur l'image pour voir la vidéo.*
+
+Pendant l'accueil, le robot est debout en mode actif. Deux règles le gardent à sa place :
+
+- **Barrière invisible.** Une caméra au plafond lit un marqueur AprilTag collé sur le dessus de sa tête.
+  S'il approche à moins de 50 cm du couloir des bureaux ou de l'escalier, s'il n'est plus vu, ou si la
+  caméra se tait, il est figé : vitesse 0, il reste debout, jamais Damp. Les visiteurs n'ont pas de marqueur :
+  ils ne sont jamais pris pour le robot.
+- **Retour au poste.** À force de pivoter, sa marche dérive, surtout vers l'arrière. Au-delà de 35 cm de son
+  poste, il y revient en marchant, sans perdre le visiteur qu'il suit, et s'arrête à moins de 12 cm.
+
+![Chaîne : caméra du plafond, barrière, retour au poste, suivi des visages](docs/schemas/barriere_retour_poste.png)
+
+Essais dans le jumeau :
+
+| Essai | Résultat |
+|---|---|
+| Le robot marche exprès vers l'escalier à 0,3 m/s | figé à 0,46 m de la limite, arrêté à 0,32 m |
+| Le robot marche exprès vers le couloir à 0,3 m/s | figé à 0,43 m de la limite, arrêté à 0,28 m |
+| Caméra du plafond coupée | figé en 0,5 s, repart quand l'image revient |
+| Robot écarté à 1,42 m de son poste | revient à 5 cm en 20 s, face à l'entrée (-4°) |
+| Écart entre la position lue par la caméra et la vraie | 6 à 8 cm en moyenne |
+
+La page du jumeau (vue libre à la souris, visiteurs qui entrent par la porte ou montent l'escalier, essais
+de la barrière) :
+
+![Page du jumeau dans l'accueil](docs/medias/page_jumeau_accueil.png)
+
+**Pas encore fait :** la pièce est construite sur des dimensions estimées d'après le [plan dessiné à la main](docs/schemas/plan_accueil.png).
+Rien n'est acheté ni posé, rien n'a tourné sur le vrai robot. Sur place, il faudra mesurer la pièce, poser la
+caméra (elle doit voir au moins 50 cm au-delà de chaque limite et 1 m autour du poste), la calibrer avec le
+marqueur posé à hauteur de tête sur 4 marques au sol, et la cadrer pour qu'elle ne voie pas le bureau.
+Détails : [sim/README.md](sim/README.md).
+
 ## En simulation
 
 | Jumeau numérique : un homme passe devant | Marche simulée : visiteur sur le côté |
@@ -59,6 +100,7 @@ au quotidien, il doit devenir une partie de l'agent :
 | Gestes des bras (`robot/gestures.py` de l'agent) | 13 gestes prêts |
 | Mains Inspire | démontées |
 | Détection de chute | désactivée |
+| Barrière invisible et retour au poste | **jumeau seulement** (31 décembre) : caméra du plafond et marqueur à acheter, pièce à mesurer |
 
 ## Comment il se tourne vers les gens
 
