@@ -75,16 +75,38 @@ def _t(t, p):
     return (t, p[0], p[1])
 
 
+DEVANT_BUREAU = (-0.25, 0.6)        # visiteur au guichet, à côté du robot (côté porte)
+MILIEU = (0.9, 0.3)                  # milieu de la zone, devant le robot
+HAUT_ESCALIER = (X_ESCALIER + 0.4, Y_FIN_GARDE_CORPS + 0.3)
+SORTIE = (sum(PORTE) / 2, Y_DROITE + 1.2)
+
+
+def _fin(t):
+    return [(t + 0.02, None, None)]      # le visiteur disparaît (hors de la pièce)
+
+
+# (durée, [liste de points par visiteur]) : tout part de la porte ou de l'escalier, rien ne traverse
+# les murs ni le bureau. Le robot est en (0, 0), face à l'entrée (+x), le bureau derrière lui.
 SCENARIOS_ACCUEIL = {
+    # entre, vient au guichet à côté du robot, attend, repart par la porte
+    'vient_a_l_accueil': (24, [[_t(0, ENTREE), _t(2.5, DANS_ENTREE), _t(5, MILIEU), _t(7.5, DEVANT_BUREAU),
+                                _t(15, DEVANT_BUREAU), _t(17.5, MILIEU), _t(20, DANS_ENTREE), _t(22, SORTIE)] + _fin(22)]),
     # entre, salue le robot, part vers les bureaux en coupant la limite du couloir
     'vers_bureaux': (20, [[_t(0, ENTREE), _t(2.5, DANS_ENTREE), _t(5, (1.0, 0.0)), _t(9, (1.0, 0.0)),
-                           _t(13, (1.1, Y_GAUCHE + 0.5)), _t(16, COULOIR_LOIN), (16.02, None, None), (20, None, None)]]),
-    # entre puis descend l'escalier en coupant la limite de l'escalier
-    'vers_escalier': (16, [[_t(0, ENTREE), _t(2.5, DANS_ENTREE), _t(5, (1.2, -0.3)), _t(8, (X_ESCALIER - 0.2, -0.6)),
-                            _t(11, ESCALIER_BAS), (11.02, None, None), (16, None, None)]]),
+                           _t(13, (1.1, Y_GAUCHE + 0.5)), _t(16, COULOIR_LOIN)] + _fin(16)]),
+    # entre puis descend l'escalier par le haut des marches (après le garde-corps)
+    'vers_escalier': (16, [[_t(0, ENTREE), _t(2.5, DANS_ENTREE), _t(5, (1.2, 0.1)), _t(7.5, HAUT_ESCALIER),
+                            _t(11, ESCALIER_BAS)] + _fin(11)]),
+    # monte l'escalier, traverse devant le robot et sort par la porte
+    'monte_et_sort': (16, [[_t(0, ESCALIER_BAS), _t(3, HAUT_ESCALIER), _t(6, (1.2, -0.1)), _t(9, DANS_ENTREE),
+                            _t(11, SORTIE)] + _fin(11)]),
+    # un visiteur attend au guichet, un autre entre et part vers les bureaux
+    'deux_visiteurs': (22, [[_t(0, DEVANT_BUREAU), _t(18, DEVANT_BUREAU), _t(20.5, DANS_ENTREE), _t(22, SORTIE)] + _fin(22),
+                            [_t(0, SORTIE), _t(3, ENTREE), _t(5.5, DANS_ENTREE), _t(8, MILIEU), _t(11, MILIEU),
+                             _t(15, (1.1, Y_GAUCHE + 0.5)), _t(18, COULOIR_LOIN)] + _fin(18)]),
     # quelqu'un vient tout contre le robot, entre lui et la caméra
     'colle_au_robot': (14, [[_t(0, ENTREE), _t(3, (0.8, -0.3)), _t(5, (0.25, -0.3)), _t(10, (0.25, -0.3)),
-                             _t(12, ENTREE), (12.02, None, None), (14, None, None)]]),
+                             _t(12, ENTREE)] + _fin(12)]),
 }
 
 

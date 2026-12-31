@@ -131,7 +131,9 @@ estimées : environ 4 × 4,5 m, plafond 2,5 m. Caméra à 2,48 m, objectif grand
     python essai_barriere_jumeau.py --vers escalier        # le robot marche vers une limite
     python -m pytest test_barriere.py                      # 26 tests avec test_pivot.py
 
-Boutons de la page : passants (bureaux, escalier, tout contre le robot), glissement lent du robot
+Avec --accueil, le volet des visiteurs change : ils entrent par la porte ou montent l'escalier
+(vient au guichet, passe vers les bureaux, descend l'escalier, monte et sort, deux visiteurs, vient
+tout contre le robot), sans traverser les murs ni le bureau. Essais de la barrière : glissement lent du robot
 vers l'escalier, couper ou remettre la caméra du plafond.
 
 Résultats dans le jumeau (robot qui marche exprès à 0,3 m/s vers la limite) :

@@ -581,12 +581,14 @@ button:hover{background:#25384a}#rep{min-height:20px;color:#fc6}</style></head>
 </div><div>Harnais :
 <button onclick="h('enlever')">Enlever le harnais</button>
 <button onclick="fetch('/remettre',{method:'POST'}).then(r=>r.text()).then(t=>rep.textContent=t)">Raccrocher au harnais (remise à zéro, Damp)</button></div>
-<div>Visiteurs :
+<div id="visiteurs">Visiteurs :
 <button onclick="v('passe_devant')">Un homme passe devant</button><button onclick="v('sur_le_cote')">Arrive sur le côté</button>
 <button onclick="v('passe_et_part')">Passe et part</button><button onclick="v('deux_visiteurs')">Deux visiteurs</button></div>
-<div id="accueil">Accueil (--accueil) :
-<button onclick="v('vers_bureaux')">Passe vers les bureaux</button><button onclick="v('vers_escalier')">Descend l'escalier</button>
-<button onclick="v('colle_au_robot')">Vient tout contre le robot</button>
+<div id="accueil">Visiteurs de l'accueil :
+<button onclick="v('vient_a_l_accueil')">Vient au guichet</button><button onclick="v('vers_bureaux')">Passe vers les bureaux</button>
+<button onclick="v('vers_escalier')">Descend l'escalier</button><button onclick="v('monte_et_sort')">Monte l'escalier et sort</button>
+<button onclick="v('deux_visiteurs')">Deux visiteurs</button><button onclick="v('colle_au_robot')">Vient tout contre le robot</button>
+</div><div id="essais_accueil">Essais de la barrière :
 <button onclick="p('/derive?etat=oui')">Le robot glisse vers l'escalier</button><button onclick="p('/derive?etat=non')">Arrêter le glissement</button>
 <button onclick="p('/plafond?etat=couper')">Couper la caméra du plafond</button><button onclick="p('/plafond?etat=remettre')">Remettre la caméra</button></div>
 <div id="rep"></div>
@@ -635,7 +637,13 @@ def serveur(j, port):
         def do_GET(self):
             if self.path == '/':
                 self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.end_headers()
-                self.wfile.write(PAGE); return
+                page = PAGE
+                if j.a.accueil:     # dans l'accueil : seuls les trajets qui passent par la porte et l'escalier
+                    page = page.replace(b'<div id="visiteurs">', b'<div id="visiteurs" style="display:none">')
+                else:
+                    for i in (b'accueil', b'essais_accueil'):
+                        page = page.replace(b'<div id="' + i + b'">', b'<div id="' + i + b'" style="display:none">')
+                self.wfile.write(page); return
             if self.path == '/plafond':
                 im = j.plafond
                 if not im:
